@@ -201,36 +201,15 @@
       this._buildSecondaryForestLayer(trackMgr, scene);
     }
 
-    // Calibra el asfalto para eliminar el brillo blanco rasante al mirar al sol y limpia carteles/pórticos duplicados
+    // Calibra el asfalto para eliminar el brillo blanco rasante y oculta marcas/pórticos legacy del GLB (evita líneas/grilla duplicadas)
     _polishAsphaltAndDedupeLegacy(trackMgr, spec) {
       if (!trackMgr.trackRoot || typeof trackMgr.trackRoot.getChildMeshes !== "function") return;
 
       const startHit = sampleAtDist(trackMgr, 0);
       const startPos = startHit && startHit.s ? startHit.s.pos : null;
 
-      const brakingPts = (Array.isArray(spec.brakingPoints) && spec.brakingPoints.length)
-        ? spec.brakingPoints
-        : [{ s: 820, side: -1 }, { s: 1896, side: 1 }, { s: 3943, side: 1 }, { s: 5023, side: -1 }];
-
-      const brkTargets = [];
-      const dists = [200, 150, 100, 50];
-      for (let b = 0; b < brakingPts.length; b++) {
-        const bp = brakingPts[b];
-        const side = bp.side || -1;
-        for (let d = 0; d < dists.length; d++) {
-          const hit = sampleAtDist(trackMgr, bp.s - dists[d]);
-          if (!hit || !hit.s) continue;
-          const bLat = getBarrierLat(hit.s, side);
-          const latM = side * Math.max((hit.s.halfW || 6.5) + 2.0, bLat - 0.85);
-          brkTargets.push({
-            x: hit.s.pos.x + hit.s.right.x * latM,
-            z: hit.s.pos.z + hit.s.right.z * latM
-          });
-        }
-      }
-
-      const protectedRe = /^(scn|pit|trkPit|gt|veh|mule|monza_asphalt|monza_kerbs|monza_runoff|monza_walls|monza_pitlane|monza_green|trkAsph|trkEmb|trkGround|trkTerrain|trkArmco|trkGuard|trkWall|trkTecPro|trkSurf|trkDot|trkLine|trkKerb)/i;
-      const legacyNameRe = /(gantry_banner|monza_banner|fia_|pirelli|brk.?board|brake.?board|dist.?board|trkBrk|trkBoard|start.?gantry|start.?arch|start.?light|trkStart|sign_200|sign_150|sign_100|sign_50)/i;
+      const protectedRe = /^(scn|pit|trkPit|gt|veh|mule|monza_asphalt|monza_kerbs|monza_runoff|monza_walls|monza_pitlane|monza_green|trkAsph|trkEmb|trkGround|trkTerrain|trkArmco|trkGuard|trkWall|trkTecPro|trkSurf|trkDot|trkLine|trkKerb|trkBoard|trkCone)/i;
+      const legacyNameRe = /(monza_markings|gantry_banner|monza_banner|fia_|pirelli|start.?gantry|start.?arch|start.?light|trkStart|sign_200|sign_150|sign_100|sign_50)/i;
 
       const meshes = trackMgr.trackRoot.getChildMeshes(false);
       const seenAsphMats = new Set();
@@ -250,13 +229,13 @@
 
         if (protectedRe.test(nm)) continue;
 
-        // 2. Desactiva por nombre carteles/pórticos heredados
+        // 2. Desactiva por nombre marcas de pista heredadas (monza_markings: doble meta/grilla/boxes) y pórticos legacy
         if (legacyNameRe.test(nm)) {
           try { m.isVisible = false; m.setEnabled(false); } catch (e) {}
           continue;
         }
 
-        // 3. Deduplicación espacial segura para carteles `200/150/100/50` y arco de meta duplicado
+        // 3. Deduplicación espacial segura para arco de meta viejo superpuesto
         if (!m.getTotalVertices || m.getTotalVertices() <= 0) continue;
         try {
           m.computeWorldMatrix(true);
@@ -264,7 +243,6 @@
           const mn = bb.minimumWorld;
           const mx = bb.maximumWorld;
           const sx = mx.x - mn.x;
-          const sy = mx.y - mn.y;
           const sz = mx.z - mn.z;
           const cx = 0.5 * (mn.x + mx.x);
           const cz = 0.5 * (mn.z + mx.z);
@@ -275,17 +253,6 @@
               m.isVisible = false;
               m.setEnabled(false);
               continue;
-            }
-          }
-
-          // Cartelito de frenada viejo duplicado junto a nuestros 200/150/100/50
-          if (Math.max(sx, sz) < 3.4 && sy < 3.4) {
-            for (let k = 0; k < brkTargets.length; k++) {
-              if (Math.hypot(cx - brkTargets[k].x, cz - brkTargets[k].z) < 8.5) {
-                m.isVisible = false;
-                m.setEnabled(false);
-                break;
-              }
             }
           }
         } catch (e) {}
@@ -668,13 +635,13 @@
         bc.fillText("ONK", ix + 61, 98);
       }
       bc.fillStyle = "#ffffff";
-      bc.font = "900 66px sans-serif";
+      bc.font = "900 48px sans-serif";
       bc.textAlign = "center";
       bc.textBaseline = "middle";
-      bc.fillText("AUTÓDROMO VELOZ GP", 512, 82);
+      bc.fillText("AUTÓDROMO VELOZ GP", 512, 80, 670);
       bc.fillStyle = "#94a3b8";
-      bc.font = "800 28px sans-serif";
-      bc.fillText("ONOKI GAMES  •  PIRTON TIRES  •  KRONOS TIMING", 512, 140);
+      bc.font = "800 24px sans-serif";
+      bc.fillText("ONOKI GAMES  •  PIRTON TIRES  •  KRONOS TIMING", 512, 138, 670);
       banTex.update(true);
       upgradeTex(trackMgr, banTex, 6);
 
@@ -1065,104 +1032,8 @@
       }
     }
 
-    // 5. Carteles únicos de distancia de frenado (200 / 150 / 100 / 50 m) + paneles chevron en curvas
+    // 5. Paneles chevron en curvas (los carteles 200/150/100/50 m únicos y derribables pertenecen a TrackManager._buildPropsBySector)
     _buildBrakingBoardsAndChevrons(trackMgr, scene, root, spec, mats) {
-      const brakingPts = (Array.isArray(spec.brakingPoints) && spec.brakingPoints.length)
-        ? spec.brakingPoints
-        : [
-            { s: 820,  side: -1 },
-            { s: 1896, side:  1 },
-            { s: 3943, side:  1 },
-            { s: 5023, side: -1 }
-          ];
-
-      const distances = [200, 150, 100, 50];
-      const boardMasters = {};
-
-      for (let d = 0; d < distances.length; d++) {
-        const distLabel = distances[d];
-        const dt = this._trackTex(new BABYLON.DynamicTexture("scnBrakeBoardTex_" + distLabel, { width: 256, height: 192 }, scene, true));
-        const c = dt.getContext();
-        c.fillStyle = "#f1f5f9";
-        c.fillRect(0, 0, 256, 192);
-        c.strokeStyle = "#0f172a";
-        c.lineWidth = 14;
-        c.strokeRect(7, 7, 242, 178);
-        c.fillStyle = "#dc2626";
-        c.fillRect(14, 14, 228, 22);
-        c.fillStyle = "#0b1120";
-        c.font = "900 104px sans-serif";
-        c.textAlign = "center";
-        c.textBaseline = "middle";
-        c.fillText(String(distLabel), 128, 114);
-        dt.update(true);
-        upgradeTex(trackMgr, dt, 4);
-
-        const bm = this._trackMat(new BABYLON.PBRMaterial("scnBrakeBoardMat_" + distLabel, scene));
-        bm.albedoTexture = dt;
-        bm.roughness = 0.56;
-        bm.metallic = 0.04;
-        bm.environmentIntensity = 0.54;
-        bm.backFaceCulling = false;
-
-        const m = BABYLON.MeshBuilder.CreatePlane("scnBrakeBoardMaster_" + distLabel, { width: 1.32, height: 0.98 }, scene);
-        m.parent = root;
-        m.material = bm;
-        m.isPickable = false;
-        m.isVisible = false;
-        boardMasters[distLabel] = m;
-      }
-
-      const postMaster = BABYLON.MeshBuilder.CreateBox("scnBrakePostMaster", { width: 0.08, height: 1.05, depth: 0.08 }, scene);
-      postMaster.parent = root;
-      postMaster.material = mats.steelMat;
-      postMaster.isPickable = false;
-      postMaster.isVisible = false;
-
-      for (let b = 0; b < brakingPts.length; b++) {
-        const bp = brakingPts[b];
-        const side = bp.side || -1;
-
-        for (let d = 0; d < distances.length; d++) {
-          const dm = distances[d];
-          const hit = sampleAtDist(trackMgr, bp.s - dm);
-          if (!hit || !hit.s) continue;
-          const s = hit.s;
-          if (isBlockedByPit(trackMgr, s, side)) continue;
-
-          const bLat = getBarrierLat(s, side);
-          const latM = side * Math.max((s.halfW || 6.5) + 2.2, bLat - 0.85);
-          const gy = getGroundYAtLat(s, latM);
-          const heading = Math.atan2(s.flatTan.x, s.flatTan.z);
-
-          const board = boardMasters[dm].createInstance(`scnBrk_${b}_${dm}`);
-          board.parent = root;
-          board.position.set(
-            s.pos.x + s.right.x * latM,
-            gy + 1.04,
-            s.pos.z + s.right.z * latM
-          );
-          board.rotation.y = heading + side * 0.22;
-          board.isPickable = false;
-          board.computeWorldMatrix(true);
-          board.freezeWorldMatrix();
-          registerInSector(trackMgr, hit.idx, board);
-
-          const post = postMaster.createInstance(`scnBrkPost_${b}_${dm}`);
-          post.parent = root;
-          post.position.set(
-            s.pos.x + s.right.x * latM,
-            gy + 0.52,
-            s.pos.z + s.right.z * latM
-          );
-          post.rotation.y = heading;
-          post.isPickable = false;
-          post.computeWorldMatrix(true);
-          post.freezeWorldMatrix();
-          registerInSector(trackMgr, hit.idx, post);
-        }
-      }
-
       const makeChevronMaster = (name, dirRight) => {
         const dt = this._trackTex(new BABYLON.DynamicTexture(name + "_tex", { width: 256, height: 128 }, scene, true));
         const c = dt.getContext();

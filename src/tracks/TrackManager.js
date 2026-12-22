@@ -2306,47 +2306,57 @@
       const idxAtD = (d) => Math.floor((((d % tl) + tl) % tl / tl) * n) % n;
 
       const mkBoardMat = (lbl) => {
-        const dt = new BABYLON.DynamicTexture("bm_" + lbl, { width: 64, height: 64 }, scene, true);
+        const dt = new BABYLON.DynamicTexture("bm_" + lbl, { width: 256, height: 192 }, scene, true);
         const c = dt.getContext();
-        c.fillStyle = "#f4f6f8";
-        c.fillRect(0, 0, 64, 64);
-        c.strokeStyle = "#111";
-        c.lineWidth = 5;
-        c.strokeRect(3, 3, 58, 58);
-        c.fillStyle = "#111";
-        c.font = "bold 24px sans-serif";
+        c.fillStyle = "#f1f5f9";
+        c.fillRect(0, 0, 256, 192);
+        c.strokeStyle = "#0f172a";
+        c.lineWidth = 14;
+        c.strokeRect(7, 7, 242, 178);
+        c.fillStyle = "#dc2626";
+        c.fillRect(14, 14, 228, 22);
+        c.fillStyle = "#0b1120";
+        c.font = "900 104px sans-serif";
         c.textAlign = "center";
         c.textBaseline = "middle";
-        c.fillText(lbl, 32, 34);
+        c.fillText(lbl, 128, 114);
         dt.update(true);
         this._upgradeTexture(dt, 4);
         const m = new BABYLON.PBRMaterial("bmm_" + lbl, scene);
         m.albedoTexture = dt;
-        m.roughness = 0.62;
-        m.environmentIntensity = 0.60;
+        m.roughness = 0.56;
+        m.metallic = 0.04;
+        m.environmentIntensity = 0.54;
+        m.metadata = { gtStaticFreezable: true };
         return m;
       };
 
       const mats = { "200": mkBoardMat("200"), "150": mkBoardMat("150"), "100": mkBoardMat("100"), "50": mkBoardMat("50") };
       const bPoints = (spec && spec.brakingPoints && spec.brakingPoints.length)
         ? spec.brakingPoints
-        : [{ s: 760, side: -1 }, { s: 1850, side: 1 }, { s: 3920, side: 1 }, { s: 4990, side: -1 }];
+        : [{ s: 820, side: -1 }, { s: 1896, side: 1 }, { s: 3943, side: 1 }, { s: 5023, side: -1 }];
 
       let bid = 0;
       for (const bp of bPoints) {
+        const side = bp.side || -1;
         for (const o of [200, 150, 100, 50]) {
           const idx = idxAtD(bp.s - o);
           const s = sm[idx];
+          if (!s) continue;
+          if (s.hasPit && s.pitSide === side) continue;
           const si = this._sectorIndexForSample(idx);
-          const bx = s.pos.x + s.right.x * bp.side * (s.halfW + 2.4);
-          const by = s.pos.y + 0.72;
-          const bz = s.pos.z + s.right.z * bp.side * (s.halfW + 2.4);
-          const rotY = Math.atan2(s.flatTan.x, s.flatTan.z);
+          const bLat = side < 0 ? (s.barrierL || 13.0) : (s.barrierR || 13.0);
+          const latDist = Math.min(bLat - 0.9, (s.halfW || 6.5) + 2.5);
+          const bx = s.pos.x + s.right.x * side * latDist;
+          const by = s.pos.y + 0.54;
+          const bz = s.pos.z + s.right.z * side * latDist;
+          const rotY = Math.atan2(s.flatTan.x, s.flatTan.z) + side * 0.16;
 
-          const bd = BABYLON.MeshBuilder.CreateBox("trkBoard_" + (bid++), { width: 1.35, height: 1.35, depth: 0.14 }, scene);
+          const bd = BABYLON.MeshBuilder.CreateBox("trkBoard_" + (bid++), { width: 1.32, height: 0.98, depth: 0.12 }, scene);
           bd.position.set(bx, by, bz);
           bd.rotation.y = rotY;
           bd.material = mats[String(o)];
+          bd.isPickable = false;
           bd.parent = this.trackRoot;
           bd.freezeWorldMatrix();
           this._registerSectorMesh(si, bd);
@@ -2354,7 +2364,7 @@
           this._breakBoards.push({
             mesh: bd,
             baseX: bx, baseY: by, baseZ: bz, baseRotY: rotY,
-            side: bp.side,
+            side,
             hit: false,
             vx: 0, vy: 0, vz: 0,
             vrx: 0, vry: 0, vrz: 0
