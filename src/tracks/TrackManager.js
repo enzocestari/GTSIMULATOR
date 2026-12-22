@@ -454,11 +454,17 @@
       const n = sm.length;
       if (!n) return;
       const tl = this.totalLength || 5793;
-      const pitSide = 1;
+      const pr = (this.currentSpec && this.currentSpec.pitLaneRange) || null;
+      const pitSide = (pr && (pr.side === -1 || pr.side === 1)) ? pr.side : 1;
       this.pitConfig.side = pitSide;
 
-      const entryD = Math.max(tl - 360, tl * 0.932);
-      const exitD  = Math.min(300, tl * 0.056);
+      const entryBefore = (pr && Number.isFinite(pr.entryBeforeFinishM)) ? pr.entryBeforeFinishM : Math.min(360, tl * 0.068);
+      const exitAfter   = (pr && Number.isFinite(pr.exitAfterFinishM))   ? pr.exitAfterFinishM   : Math.min(300, tl * 0.056);
+      const entryD = Math.max(tl * 0.5, tl - entryBefore);
+      const exitD  = Math.min(tl * 0.4, exitAfter);
+      const totalPitLen = (tl - entryD) + exitD;
+      const rampIn  = Math.min(88.0, totalPitLen * 0.22);
+      const rampOut = Math.min(92.0, totalPitLen * 0.22);
 
       for (let i = 0; i < n; i++) {
         const s = sm[i];
@@ -470,11 +476,10 @@
           continue;
         }
         const fromStart = d >= entryD ? (d - entryD) : ((tl - entryD) + d);
-        const totalPitLen = (tl - entryD) + exitD;
         const fromEnd = totalPitLen - fromStart;
 
-        const entryRamp = clamp(fromStart / 90.0, 0, 1);
-        const exitRamp  = clamp(fromEnd / 95.0, 0, 1);
+        const entryRamp = clamp(fromStart / Math.max(25.0, rampIn), 0, 1);
+        const exitRamp  = clamp(fromEnd / Math.max(25.0, rampOut), 0, 1);
         const sep = Math.min(entryRamp, exitRamp);
 
         s.hasPit = true;
@@ -1507,9 +1512,12 @@
         const win = clamp(Math.round(16 / stepM), 2, 10);
         const rawBk = new Float32Array(pn);
 
+        const pr = spec.pitLaneRange || null;
+        const flatExit = pr && Number.isFinite(pr.exitAfterFinishM) ? (pr.exitAfterFinishM + 10) : 245;
+        const flatEntry = pr && Number.isFinite(pr.entryBeforeFinishM) ? (pr.entryBeforeFinishM + 10) : 295;
         for (let i = 0; i < pn; i++) {
           const dM = dsEst[i];
-          if (dM < 245 || dM > lenEst - 295) { rawBk[i] = 0; continue; }
+          if (dM < flatExit || dM > lenEst - flatEntry) { rawBk[i] = 0; continue; }
           const p0 = pts[(i - win + pn) % pn];
           const p1 = pts[i];
           const p2 = pts[(i + win) % pn];
