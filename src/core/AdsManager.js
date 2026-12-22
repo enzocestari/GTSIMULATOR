@@ -198,28 +198,10 @@
             this._slotEl = slot;
         }
 
-        _buildBannerSrcdoc() {
-            const key = String(this.cfg.key || "").replace(/[^a-zA-Z0-9_-]/g, "");
-            const w = Number(this.cfg.width) || 320;
-            const h = Number(this.cfg.height) || 50;
-            const src = String(this.cfg.scriptSrc || "");
-            return [
-                "<!DOCTYPE html>",
-                "<html><head><meta charset=\"utf-8\"><base target=\"_blank\">",
-                "<style>html,body{margin:0;padding:0;width:" + w + "px;height:" + h + "px;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;}</style>",
-                "</head><body>",
-                "<script>",
-                "  atOptions = {",
-                "    'key' : '" + key + "',",
-                "    'format' : 'iframe',",
-                "    'height' : " + h + ",",
-                "    'width' : " + w + ",",
-                "    'params' : {}",
-                "  };",
-                "</scr" + "ipt>",
-                "<script data-cfasync=\"false\" src=\"" + src + "\"></scr" + "ipt>",
-                "</body></html>"
-            ].join("\n");
+        _buildBannerUrl() {
+            const base = this.cfg.bannerPage || "./ad_banner.html";
+            const sep = base.indexOf("?") === -1 ? "?" : "&";
+            return base + sep + "cb=" + Math.floor(Date.now() / 1000);
         }
 
         _mountBannerIfNeeded(allowRefresh = false) {
@@ -228,7 +210,7 @@
 
             if (this._isDevPreview) {
                 if (!this._mounted) {
-                    this._slotEl.innerHTML = `<div class="gt-ad-dev-pill"><span class="gt-ad-dev-dot"></span><span>Banner 320×50 · Activo en Web</span></div>`;
+                    this._slotEl.innerHTML = `<div class="gt-ad-dev-pill"><span class="gt-ad-dev-dot"></span><span>Banner 320×50 · Solo visible en Web HTTPS</span></div>`;
                     this._mounted = true;
                     this._lastMountTs = now;
                 }
@@ -249,8 +231,10 @@
                 ifr.setAttribute("frameborder", "0");
                 ifr.setAttribute("scrolling", "no");
                 ifr.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+                ifr.setAttribute("allow", "autoplay; fullscreen");
                 ifr.setAttribute("title", "Anuncio");
-                ifr.srcdoc = this._buildBannerSrcdoc();
+                // Carga página same-origin (./ad_banner.html) para que Adsterra reciba el dominio HTTPS real (nunca about:srcdoc)
+                ifr.src = this._buildBannerUrl();
                 this._slotEl.appendChild(ifr);
                 this._iframeEl = ifr;
                 this._mounted = true;
@@ -276,12 +260,13 @@
             this._slotEl.classList.toggle("pos-garage", isGarage);
             this._slotEl.classList.toggle("pos-bottom", !isGarage);
 
+            // Hace visible la caja 320x50 ANTES de montar el iframe para que Adsterra mida bien las dimensiones reales
+            this._visible = true;
+            this._slotEl.classList.add("visible");
+
             // Solo refresca si el usuario volvió desde RACE tras superar el enfriamiento mínimo (respeta políticas CPM)
             const returningFromRace = prevMode === "RACE";
             this._mountBannerIfNeeded(returningFromRace);
-
-            this._visible = true;
-            this._slotEl.classList.add("visible");
         }
 
         dispose() {
