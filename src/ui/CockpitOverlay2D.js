@@ -28,19 +28,19 @@
     const COCKPIT_PROFILES = {
         ferrari_f40: {
             cockpitUrls: [
+                "./assets/cockpit/f40_cockpit.webp",
                 "./assets/cockpit/f40_cockpit.png",
-                "./assets/cockpit/f40_cockpit.jpg",
-                "./assets/cockpit/f40_cockpit.webp"
+                "./assets/cockpit/f40_cockpit.jpg"
             ],
             wheelUrls: [
+                "./assets/cockpit/f40_wheel.webp",
                 "./assets/cockpit/f40_wheel.png",
-                "./assets/cockpit/f40_wheel.jpg",
-                "./assets/cockpit/f40_wheel.webp"
+                "./assets/cockpit/f40_wheel.jpg"
             ],
             armSingleUrls: [
+                "./assets/cockpit/f40_arm_left.webp",
                 "./assets/cockpit/f40_arm_left.png",
-                "./assets/cockpit/f40_arm_left.jpg",
-                "./assets/cockpit/f40_arm_left.webp"
+                "./assets/cockpit/f40_arm_left.jpg"
             ],
             anchorY: 0.22,
             wheel: { cx: 0.405, cy: 0.624, diamW: 0.294, maxDeg: 48 },
@@ -630,10 +630,17 @@
             this._mEye = new BABYLON.Vector3();
             this._mTarget = new BABYLON.Vector3();
 
+            this._dialFaceCache = new Map();
+            this._wheelShadowCache = null;
+
             this._createCanvas();
             this._injectArmsOptionButton();
             this._initRearMirror();
             this.preload("ferrari_f40");
+
+            if (this.sim && this.sim.bus && typeof this.sim.bus.on === "function") {
+                this.sim.bus.on("graphics:presetApplied", () => this._resizeCanvas());
+            }
         }
 
         _createCanvas() {
@@ -708,12 +715,18 @@
 
         _resizeCanvas() {
             if (!this.canvas) return;
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const presetId = (this.sim && this.sim.graphics && this.sim.graphics.currentPreset)
+                ? this.sim.graphics.currentPreset.id
+                : "high";
+            const capDpr = presetId === "low" ? 1.0 : (presetId === "medium" ? 1.25 : (presetId === "ultra" ? 1.65 : 1.40));
+            const dpr = Math.min(window.devicePixelRatio || 1, capDpr);
             const w = Math.max(1, Math.round(window.innerWidth * dpr));
             const h = Math.max(1, Math.round(window.innerHeight * dpr));
             if (this.canvas.width !== w || this.canvas.height !== h) {
                 this.canvas.width = w;
                 this.canvas.height = h;
+                if (this._dialFaceCache) this._dialFaceCache.clear();
+                this._wheelShadowCache = null;
             }
         }
 
@@ -1142,9 +1155,6 @@
                 ctx.translate(rimX, rimY);
                 ctx.rotate(drawRot);
                 ctx.scale(sc, sc);
-                ctx.shadowColor = "rgba(0, 0, 0, 0.48)";
-                ctx.shadowBlur = 10;
-                ctx.shadowOffsetY = 5;
                 ctx.drawImage(arm.canvas, -arm.gripX, -arm.gripY, arm.w, arm.h);
                 ctx.restore();
             };
@@ -1298,26 +1308,38 @@
             }
         }
 
-        _drawVegliaDial(ctx, cx, cy, r, opts) {
+        _getOrBakeDialFace(cacheKey, r, opts) {
+            const qR = Math.max(8, Math.round(r * 2) / 2);
+            const fullKey = `${cacheKey}_${qR}`;
+            const cached = this._dialFaceCache.get(fullKey);
+            if (cached) return cached;
+
+            const pad = 4;
+            const size = Math.ceil((qR + pad) * 2);
+            const half = size * 0.5;
             const {
-                minVal, maxVal, value,
-                startDeg, endDeg,
+                minVal, maxVal, startDeg, endDeg,
                 majorStep, minorPerMajor,
                 labelScale, unitText, brandText,
-                redFrom, odoText, isSmall
+                redFrom, isSmall
             } = opts;
 
-            ctx.save();
-            const bgGrad = ctx.createRadialGradient(cx, cy - r * 0.15, r * 0.08, cx, cy, r);
+            const faceCvs = document.createElement("canvas");
+            faceCvs.width = size;
+            faceCvs.height = size;
+            const ctx = faceCvs.getContext("2d");
+
+            const cx = half, cy = half;
+            const bgGrad = ctx.createRadialGradient(cx, cy - qR * 0.15, qR * 0.08, cx, cy, qR);
             bgGrad.addColorStop(0.0, "#15171c");
             bgGrad.addColorStop(0.84, "#090a0d");
             bgGrad.addColorStop(1.0, "#040507");
             ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+            ctx.arc(cx, cy, qR, 0, Math.PI * 2);
             ctx.fillStyle = bgGrad;
             ctx.fill();
 
-            ctx.lineWidth = Math.max(1.2, r * 0.045);
+            ctx.lineWidth = Math.max(1.2, qR * 0.045);
             ctx.strokeStyle = "rgba(85, 92, 105, 0.55)";
             ctx.stroke();
 
@@ -1329,9 +1351,9 @@
 
             if (redFrom !== undefined && redFrom < maxVal) {
                 ctx.beginPath();
-                ctx.arc(cx, cy, r * 0.84, valToRad(redFrom), valToRad(maxVal));
+                ctx.arc(cx, cy, qR * 0.84, valToRad(redFrom), valToRad(maxVal));
                 ctx.strokeStyle = "#ef4444";
-                ctx.lineWidth = Math.max(2.0, r * 0.085);
+                ctx.lineWidth = Math.max(2.0, qR * 0.085);
                 ctx.stroke();
             }
 
@@ -1341,20 +1363,20 @@
                 const aMaj = valToRad(vMaj);
                 const isRed = (redFrom !== undefined && vMaj >= redFrom);
 
-                const rOut = r * 0.90;
-                const rIn  = r * (isSmall ? 0.68 : 0.75);
+                const rOut = qR * 0.90;
+                const rIn  = qR * (isSmall ? 0.68 : 0.75);
                 ctx.beginPath();
                 ctx.moveTo(cx + Math.cos(aMaj) * rIn,  cy + Math.sin(aMaj) * rIn);
                 ctx.lineTo(cx + Math.cos(aMaj) * rOut, cy + Math.sin(aMaj) * rOut);
                 ctx.strokeStyle = isRed ? "#f87171" : "#f59e0b";
-                ctx.lineWidth = Math.max(1.2, r * (isSmall ? 0.055 : 0.036));
+                ctx.lineWidth = Math.max(1.2, qR * (isSmall ? 0.055 : 0.036));
                 ctx.stroke();
 
                 if (!isSmall) {
                     const num = Math.round(vMaj / (labelScale || 1));
-                    const rTxt = r * 0.57;
+                    const rTxt = qR * 0.57;
                     ctx.fillStyle = isRed ? "#fca5a5" : "#fbbf24";
-                    ctx.font = `700 ${Math.max(7, Math.round(r * 0.195))}px ui-monospace, monospace`;
+                    ctx.font = `700 ${Math.max(7, Math.round(qR * 0.195))}px ui-monospace, monospace`;
                     ctx.textAlign = "center";
                     ctx.textBaseline = "middle";
                     ctx.fillText(String(num), cx + Math.cos(aMaj) * rTxt, cy + Math.sin(aMaj) * rTxt);
@@ -1366,10 +1388,10 @@
                         const am = valToRad(vm);
                         const isRedM = (redFrom !== undefined && vm >= redFrom);
                         ctx.beginPath();
-                        ctx.moveTo(cx + Math.cos(am) * (r * 0.81), cy + Math.sin(am) * (r * 0.81));
+                        ctx.moveTo(cx + Math.cos(am) * (qR * 0.81), cy + Math.sin(am) * (qR * 0.81));
                         ctx.lineTo(cx + Math.cos(am) * rOut,       cy + Math.sin(am) * rOut);
                         ctx.strokeStyle = isRedM ? "rgba(248,113,113,0.85)" : "rgba(245,158,11,0.78)";
-                        ctx.lineWidth = Math.max(0.8, r * 0.02);
+                        ctx.lineWidth = Math.max(0.8, qR * 0.02);
                         ctx.stroke();
                     }
                 }
@@ -1377,16 +1399,77 @@
 
             if (brandText && !isSmall) {
                 ctx.fillStyle = "rgba(251, 191, 36, 0.72)";
-                ctx.font = `700 ${Math.max(5, Math.round(r * 0.11))}px sans-serif`;
+                ctx.font = `700 ${Math.max(5, Math.round(qR * 0.11))}px sans-serif`;
                 ctx.textAlign = "center";
-                ctx.fillText(brandText, cx, cy - r * 0.24);
+                ctx.textBaseline = "alphabetic";
+                ctx.fillText(brandText, cx, cy - qR * 0.24);
             }
             if (unitText) {
                 ctx.fillStyle = isSmall ? "rgba(251, 191, 36, 0.82)" : "rgba(226, 232, 240, 0.72)";
-                ctx.font = `700 ${Math.max(5, Math.round(r * (isSmall ? 0.24 : 0.12)))}px ui-monospace, monospace`;
+                ctx.font = `700 ${Math.max(5, Math.round(qR * (isSmall ? 0.24 : 0.12)))}px ui-monospace, monospace`;
                 ctx.textAlign = "center";
-                ctx.fillText(unitText, cx, cy + r * (isSmall ? 0.44 : 0.28));
+                ctx.textBaseline = "alphabetic";
+                ctx.fillText(unitText, cx, cy + qR * (isSmall ? 0.44 : 0.28));
             }
+
+            // Capa de brillo de cristal pre-horneada
+            const glareCvs = document.createElement("canvas");
+            glareCvs.width = size;
+            glareCvs.height = size;
+            const gctx = glareCvs.getContext("2d");
+            const gl = gctx.createLinearGradient(cx - qR, cy - qR, cx + qR * 0.4, cy + qR * 0.4);
+            gl.addColorStop(0.0, "rgba(255,255,255,0.12)");
+            gl.addColorStop(0.45, "rgba(255,255,255,0.02)");
+            gl.addColorStop(1.0, "rgba(255,255,255,0.0)");
+            gctx.beginPath();
+            gctx.arc(cx, cy, qR * 0.96, 0, Math.PI * 2);
+            gctx.fillStyle = gl;
+            gctx.fill();
+
+            const entry = { faceCvs, glareCvs, half, size };
+            if (this._dialFaceCache.size > 24) this._dialFaceCache.clear();
+            this._dialFaceCache.set(fullKey, entry);
+            return entry;
+        }
+
+        _getWheelShadowCanvas(wd) {
+            const qWd = Math.max(64, Math.round(wd));
+            if (this._wheelShadowCache && this._wheelShadowCache.wd === qWd) {
+                return this._wheelShadowCache.cvs;
+            }
+            const pad = Math.ceil(qWd * 0.12);
+            const sz = qWd + pad * 2;
+            const cvs = document.createElement("canvas");
+            cvs.width = sz;
+            cvs.height = sz;
+            const sctx = cvs.getContext("2d");
+            const half = sz * 0.5;
+            const outerR = qWd * 0.50;
+            const innerR = qWd * 0.34;
+            const grad = sctx.createRadialGradient(half, half, innerR * 0.7, half, half, outerR + pad * 0.85);
+            grad.addColorStop(0.0, "rgba(0,0,0,0.0)");
+            grad.addColorStop(0.55, "rgba(0,0,0,0.22)");
+            grad.addColorStop(0.78, "rgba(0,0,0,0.44)");
+            grad.addColorStop(1.0, "rgba(0,0,0,0.0)");
+            sctx.fillStyle = grad;
+            sctx.beginPath();
+            sctx.arc(half, half, outerR + pad * 0.85, 0, Math.PI * 2);
+            sctx.fill();
+            this._wheelShadowCache = { wd: qWd, cvs, pad };
+            return cvs;
+        }
+
+        _drawVegliaDial(ctx, cx, cy, r, opts) {
+            const {
+                minVal, maxVal, value,
+                startDeg, endDeg,
+                odoText, isSmall, cacheKey
+            } = opts;
+
+            // 1. Fondo estático Veglia Borletti desde caché offscreen (cero gradientes/textos por frame)
+            const baked = this._getOrBakeDialFace(cacheKey || (isSmall ? "sm" : "lg"), r, opts);
+            ctx.drawImage(baked.faceCvs, cx - baked.half, cy - baked.half);
+
             if (odoText && !isSmall) {
                 const bw = r * 0.72, bh = r * 0.20;
                 ctx.fillStyle = "#030406";
@@ -1401,12 +1484,21 @@
                 ctx.fillText(odoText, cx, cy + r * 0.36 + bh * 0.53);
             }
 
-            const ang = valToRad(value);
+            // 2. Aguja viva con halo suave sin shadowBlur gaussiano en CPU
+            const tVal = clamp((value - minVal) / (maxVal - minVal), 0, 1);
+            const ang = (startDeg + tVal * (endDeg - startDeg)) * Math.PI / 180;
             ctx.save();
             ctx.translate(cx, cy);
             ctx.rotate(ang);
-            ctx.shadowColor = "rgba(255, 85, 20, 0.55)";
-            ctx.shadowBlur = Math.max(3, r * 0.08);
+            ctx.beginPath();
+            ctx.moveTo(-r * 0.21, -r * 0.068);
+            ctx.lineTo(r * 0.86,  -r * 0.028);
+            ctx.lineTo(r * 0.86,   r * 0.028);
+            ctx.lineTo(-r * 0.21,  r * 0.068);
+            ctx.closePath();
+            ctx.fillStyle = "rgba(255, 85, 20, 0.24)";
+            ctx.fill();
+
             ctx.beginPath();
             ctx.moveTo(-r * 0.20, -r * 0.045);
             ctx.lineTo(r * 0.84,  -r * 0.014);
@@ -1425,34 +1517,26 @@
             ctx.lineWidth = Math.max(1, r * 0.025);
             ctx.stroke();
 
-            const gl = ctx.createLinearGradient(cx - r, cy - r, cx + r * 0.4, cy + r * 0.4);
-            gl.addColorStop(0.0, "rgba(255,255,255,0.12)");
-            gl.addColorStop(0.45, "rgba(255,255,255,0.02)");
-            gl.addColorStop(1.0, "rgba(255,255,255,0.0)");
-            ctx.beginPath();
-            ctx.arc(cx, cy, r * 0.96, 0, Math.PI * 2);
-            ctx.fillStyle = gl;
-            ctx.fill();
-
-            ctx.restore();
+            // 3. Reflejo de cristal desde caché offscreen
+            ctx.drawImage(baked.glareCvs, cx - baked.half, cy - baked.half);
         }
 
         _drawLed(ctx, x, y, r, color, lit) {
-            ctx.save();
+            if (lit) {
+                ctx.beginPath();
+                ctx.arc(x, y, r * 2.1, 0, Math.PI * 2);
+                ctx.fillStyle = color;
+                ctx.globalAlpha = 0.26;
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
             ctx.beginPath();
             ctx.arc(x, y, r, 0, Math.PI * 2);
-            if (lit) {
-                ctx.shadowColor = color;
-                ctx.shadowBlur = r * 2.8;
-                ctx.fillStyle = color;
-            } else {
-                ctx.fillStyle = "rgba(24, 28, 36, 0.85)";
-            }
+            ctx.fillStyle = lit ? color : "rgba(24, 28, 36, 0.85)";
             ctx.fill();
             ctx.strokeStyle = "rgba(255,255,255,0.22)";
             ctx.lineWidth = Math.max(0.8, r * 0.22);
             ctx.stroke();
-            ctx.restore();
         }
 
         update(dt) {
@@ -1565,12 +1649,12 @@
                 this._drawRearMirror(ctx, ox, oy, drawW, drawH, mInfo);
             }
 
-            // 3. Relojes Veglia Borletti vivos
+            // 3. Relojes Veglia Borletti vivos (fondos pre-horneados + agujas en tiempo real)
             const g = prof.gauges;
             const odoStr = String(Math.floor(this._odoKm * 10)).padStart(6, "0");
 
             this._drawVegliaDial(ctx, ox + g.rpm.cx * drawW, oy + g.rpm.cy * drawH, g.rpm.rW * drawW, {
-                minVal: 0, maxVal: g.rpm.maxVal, value: this._sRpm,
+                cacheKey: "rpm", minVal: 0, maxVal: g.rpm.maxVal, value: this._sRpm,
                 startDeg: 132, endDeg: 408,
                 majorStep: 1000, minorPerMajor: 2,
                 labelScale: 1000, unitText: "RPM x1000", brandText: "VEGLIA",
@@ -1578,7 +1662,7 @@
             });
 
             this._drawVegliaDial(ctx, ox + g.speed.cx * drawW, oy + g.speed.cy * drawH, g.speed.rW * drawW, {
-                minVal: 0, maxVal: g.speed.maxVal, value: this._sKmh,
+                cacheKey: "spd", minVal: 0, maxVal: g.speed.maxVal, value: this._sKmh,
                 startDeg: 132, endDeg: 408,
                 majorStep: 40, minorPerMajor: 2,
                 labelScale: 1, unitText: "km/h", brandText: "VEGLIA",
@@ -1586,21 +1670,21 @@
             });
 
             this._drawVegliaDial(ctx, ox + g.boost.cx * drawW, oy + g.boost.cy * drawH, g.boost.rW * drawW, {
-                minVal: 0, maxVal: g.boost.maxVal, value: this._sBoost,
+                cacheKey: "bst", minVal: 0, maxVal: g.boost.maxVal, value: this._sBoost,
                 startDeg: 140, endDeg: 400,
                 majorStep: 0.5, minorPerMajor: 2,
                 unitText: "BAR", redFrom: 1.15, isSmall: true
             });
 
             this._drawVegliaDial(ctx, ox + g.temp.cx * drawW, oy + g.temp.cy * drawH, g.temp.rW * drawW, {
-                minVal: g.temp.minVal, maxVal: g.temp.maxVal, value: this._sTemp,
+                cacheKey: "tmp", minVal: g.temp.minVal, maxVal: g.temp.maxVal, value: this._sTemp,
                 startDeg: 145, endDeg: 395,
                 majorStep: 30, minorPerMajor: 2,
                 unitText: "°C", redFrom: 112, isSmall: true
             });
 
             this._drawVegliaDial(ctx, ox + g.oil.cx * drawW, oy + g.oil.cy * drawH, g.oil.rW * drawW, {
-                minVal: g.oil.minVal, maxVal: g.oil.maxVal, value: this._sOil,
+                cacheKey: "oil", minVal: g.oil.minVal, maxVal: g.oil.maxVal, value: this._sOil,
                 startDeg: 145, endDeg: 395,
                 majorStep: 2, minorPerMajor: 2,
                 unitText: "OIL", isSmall: true
@@ -1615,7 +1699,7 @@
             this._drawLed(ctx, ox + leds.abs.x * drawW,      oy + leds.abs.y * drawH,      leds.abs.rW * drawW,      leds.abs.color,      !!t.absActive);
             this._drawLed(ctx, ox + leds.tcs.x * drawW,      oy + leds.tcs.y * drawH,      leds.tcs.rW * drawW,      leds.tcs.color,      !!(t.tcsActive || t.asmActive));
 
-            // 4. Volante Momo F40 + Brazos FIA fotográficos de 1 sola pieza
+            // 4. Volante Momo F40 (con sombra radial pre-horneada sin shadowBlur) + Brazos FIA fotográficos
             const wc = prof.wheel;
             const wx = ox + wc.cx * drawW;
             const wy = oy + wc.cy * drawH;
@@ -1623,14 +1707,15 @@
             const rotRad = (this._sSteer * wc.maxDeg) * Math.PI / 180;
 
             if (asset.wheel) {
+                const wSh = this._getWheelShadowCanvas(wd);
+                if (wSh) {
+                    ctx.drawImage(wSh, wx - wSh.width * 0.5, wy - wSh.height * 0.5 + Math.max(4, wd * 0.02));
+                }
                 ctx.save();
                 ctx.imageSmoothingEnabled = true;
                 ctx.imageSmoothingQuality = "high";
                 ctx.translate(wx, wy);
                 ctx.rotate(rotRad);
-                ctx.shadowColor = "rgba(0, 0, 0, 0.58)";
-                ctx.shadowBlur = Math.max(8, wd * 0.045);
-                ctx.shadowOffsetY = Math.max(4, wd * 0.02);
                 ctx.drawImage(asset.wheel, -wd * 0.5, -wd * 0.5, wd, wd);
                 ctx.restore();
             }

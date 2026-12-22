@@ -96,6 +96,7 @@
     mat.environmentIntensity = 0.58;
     mat.backFaceCulling = false;
     mat.zOffset = -2.4;
+    mat.metadata = { gtStaticFreezable: true };
     if (mat.detailMap) {
       mat.detailMap.texture = trackMgr._createAsphaltDetailMap(scene);
       mat.detailMap.isEnabled = true;

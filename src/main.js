@@ -852,9 +852,21 @@
                 if (pitServiceCard) pitServiceCard.classList.add("hidden");
             });
 
+            const _setText = (el, val) => {
+                if (!el) return;
+                const s = String(val);
+                if (el._gtTxt !== s) { el._gtTxt = s; el.textContent = s; }
+            };
+            const _setStyle = (el, prop, val) => {
+                if (!el) return;
+                const k = "_gtS_" + prop;
+                if (el[k] !== val) { el[k] = val; el.style[prop] = val; }
+            };
+            let _lastAbsLit = null, _lastTcsLit = null, _lastEscLit = null;
+
             function updateRpmLedsAndAssists(t) {
                 const rpmN = clamp(t.rpmNorm || 0, 0, 1);
-                if (rpmBarEl) rpmBarEl.style.width = Math.max(4, rpmN * 100).toFixed(1) + "%";
+                _setStyle(rpmBarEl, "width", Math.max(4, rpmN * 100).toFixed(1) + "%");
                 if (rpmLedNodes.length) {
                     const nLeds = rpmLedNodes.length;
                     const lit = rpmN > 0.16 ? clamp(Math.round(((rpmN - 0.14) / 0.84) * nLeds), 0, nLeds) : 0;
@@ -872,11 +884,13 @@
                         rpmLedsWrap.classList.toggle("shift-flash", wantFlash);
                     }
                 }
-                if (indAbs) indAbs.classList.toggle("lit-abs", !!t.absActive);
-                if (indTcs) indTcs.classList.toggle("lit-tcs", !!t.tcsActive);
-                if (indEsc) indEsc.classList.toggle("lit-esc", !!t.asmActive);
+                const absOn = !!t.absActive, tcsOn = !!t.tcsActive, escOn = !!t.asmActive;
+                if (indAbs && absOn !== _lastAbsLit) { _lastAbsLit = absOn; indAbs.classList.toggle("lit-abs", absOn); }
+                if (indTcs && tcsOn !== _lastTcsLit) { _lastTcsLit = tcsOn; indTcs.classList.toggle("lit-tcs", tcsOn); }
+                if (indEsc && escOn !== _lastEscLit) { _lastEscLit = escOn; indEsc.classList.toggle("lit-esc", escOn); }
             }
 
+            let _lastEmptyFuel = null, _lastLowFuel = null;
             function updatePitStatusHud(t) {
                 if (!hudPitStatusBox || hudPitStatusBox.classList.contains("hidden")) return;
 
@@ -888,36 +902,35 @@
                 const safeLaps = Math.max(0, Math.min(99, Math.round(rawLaps)));
                 const wm = getCurrentWearMult();
 
-                if (fuelLitersEl) fuelLitersEl.textContent = `NAFTA ${fL.toFixed(fL < 10 ? 1 : 0)}L`;
-                if (fuelLapsEl) {
-                    if (wm <= 0) fuelLapsEl.textContent = "∞";
-                    else if (fL <= 0.05) fuelLapsEl.textContent = "VACÍO";
-                    else fuelLapsEl.textContent = `${safeLaps} VTS`;
-                }
+                _setText(fuelLitersEl, `NAFTA ${fL.toFixed(fL < 10 ? 1 : 0)}L`);
+                _setText(fuelLapsEl, wm <= 0 ? "∞" : (fL <= 0.05 ? "VACÍO" : `${safeLaps} VTS`));
                 if (hudFuelRow) {
-                    hudFuelRow.classList.toggle("empty-fuel", !!t.fuelEmpty);
-                    hudFuelRow.classList.toggle("low-fuel", !t.fuelEmpty && fPct <= 18);
+                    const emp = !!t.fuelEmpty;
+                    const low = !emp && fPct <= 18;
+                    if (emp !== _lastEmptyFuel) { _lastEmptyFuel = emp; hudFuelRow.classList.toggle("empty-fuel", emp); }
+                    if (low !== _lastLowFuel)   { _lastLowFuel = low;   hudFuelRow.classList.toggle("low-fuel", low); }
                 }
                 if (fuelBarFill) {
-                    fuelBarFill.style.width = fPct + "%";
-                    fuelBarFill.style.background = fPct <= 14
+                    _setStyle(fuelBarFill, "width", fPct + "%");
+                    const bg = fPct <= 14
                         ? "#ef4444"
                         : (fPct <= 30 ? "#facc15" : "linear-gradient(90deg, #38bdf8 0%, #22c55e 100%)");
+                    _setStyle(fuelBarFill, "background", bg);
                 }
                 if (tireCompBadge) {
                     const code = t.tireCompoundCode || "M";
                     const col  = t.tireCompoundColor || "#facc15";
-                    if (tireCompBadge.textContent !== code) tireCompBadge.textContent = code;
-                    tireCompBadge.style.borderColor = col;
-                    tireCompBadge.style.color = col;
+                    _setText(tireCompBadge, code);
+                    _setStyle(tireCompBadge, "borderColor", col);
+                    _setStyle(tireCompBadge, "color", col);
                 }
                 if (t.wheels) {
                     for (let i = 0; i < 4; i++) {
                         const el = tireLifeEls[i];
                         if (!el || !t.wheels[i]) continue;
                         const lp = clamp(t.wheels[i].lifePct !== undefined ? t.wheels[i].lifePct : 100, 0, 100);
-                        el.style.width = lp + "%";
-                        el.style.background = lifeColorForPct(lp);
+                        _setStyle(el, "width", lp + "%");
+                        _setStyle(el, "background", lifeColorForPct(lp));
                     }
                 }
             }
@@ -1474,6 +1487,9 @@
                     startRaceLoop();
                     startHudTicker();
                     await waitForSceneGpuReady(sim.scene, 3);
+                    if (sim.graphics && typeof sim.graphics.freezeStaticMaterialsAfterReady === "function") {
+                        sim.graphics.freezeStaticMaterialsAfterReady(sim.scene);
+                    }
 
                     window.dispatchEvent(new Event("resize"));
                     audio.unlock();
@@ -1814,12 +1830,16 @@
                     if (!sim.running || !trackLoaded || !vehicle || isPaused || showroom.isOpen()) return;
                     const t = vehicle.getTelemetry();
 
-                    if (lapTimeEl) lapTimeEl.textContent = formatTime(t.lapTime);
-                    syncReverseButton(t.gear === -1);
+                    _setText(lapTimeEl, formatTime(t.lapTime));
+                    const isRev = t.gear === -1;
+                    if (btnReverse && btnReverse._gtRev !== isRev) {
+                        btnReverse._gtRev = isRev;
+                        syncReverseButton(isRev);
+                    }
 
                     if (hudSpeedBox && !hudSpeedBox.classList.contains("hidden")) {
-                        if (gearEl) gearEl.textContent = t.gear === -1 ? "R" : (t.gear === 0 ? "N" : String(t.gear));
-                        if (kmhEl)  kmhEl.textContent  = String(Math.round(t.speedKmh));
+                        _setText(gearEl, t.gear === -1 ? "R" : (t.gear === 0 ? "N" : String(t.gear)));
+                        _setText(kmhEl, String(Math.round(t.speedKmh)));
                         updateRpmLedsAndAssists(t);
                     }
 
@@ -1845,51 +1865,45 @@
                             const gripPct = Math.max(0, Math.min(110, Math.round(ws.gripPct !== undefined ? ws.gripPct : 100)));
                             const suspPct = Math.max(0, Math.min(100, Math.round(ws.suspPct || 0)));
                             if (ui.surf) {
-                                ui.surf.textContent = ws.surfaceShort || "ASF";
-                                ui.surf.style.background = ws.surfaceColor || "#94a3b8";
+                                _setText(ui.surf, ws.surfaceShort || "ASF");
+                                _setStyle(ui.surf, "background", ws.surfaceColor || "#94a3b8");
                             }
                             if (ui.grip) {
-                                ui.grip.textContent = `G:${gripPct}`;
-                                ui.grip.style.color = gripPct < 48 ? "#ff4d5a" : (gripPct < 80 ? "#facc15" : "#22e58b");
+                                _setText(ui.grip, `G:${gripPct}`);
+                                _setStyle(ui.grip, "color", gripPct < 48 ? "#ff4d5a" : (gripPct < 80 ? "#facc15" : "#22e58b"));
                             }
                             if (ui.loss) {
-                                ui.loss.textContent = `P:${lossPct}`;
-                                ui.loss.style.color = lossPct > 35 ? "#ff4d5a" : (lossPct > 12 ? "#facc15" : "#cbd5e1");
+                                _setText(ui.loss, `P:${lossPct}`);
+                                _setStyle(ui.loss, "color", lossPct > 35 ? "#ff4d5a" : (lossPct > 12 ? "#facc15" : "#cbd5e1"));
                             }
-                            if (ui.spd)   ui.spd.textContent   = `${Math.round(ws.wheelSpeedKmh || 0)}`;
-                            if (ui.susp)  ui.susp.textContent  = `S:${suspPct}`;
-                            if (ui.force) ui.force.textContent = `${fmtForceKn(ws.fLongN)}/${fmtForceKn(ws.fLatN)}`;
+                            _setText(ui.spd, `${Math.round(ws.wheelSpeedKmh || 0)}`);
+                            _setText(ui.susp, `S:${suspPct}`);
+                            _setText(ui.force, `${fmtForceKn(ws.fLongN)}/${fmtForceKn(ws.fLatN)}`);
                             if (ui.lossBar) {
-                                ui.lossBar.style.width = lossPct + "%";
-                                ui.lossBar.style.background = ws.locked ? "#ef4444" : (lossPct > 35 ? "#f97316" : "#facc15");
+                                _setStyle(ui.lossBar, "width", lossPct + "%");
+                                _setStyle(ui.lossBar, "background", ws.locked ? "#ef4444" : (lossPct > 35 ? "#f97316" : "#facc15"));
                             }
                         }
                         if (stSummaryEl) {
+                            let sumTxt = "ASFALTO SECO", sumCol = "#22e58b";
                             if (t.pitStopState === "SERVICING") {
-                                stSummaryEl.textContent = "SERVICIO BOXES";
-                                stSummaryEl.style.color = "#4ade80";
+                                sumTxt = "SERVICIO BOXES"; sumCol = "#4ade80";
                             } else if (t.brakeFadePct >= 8) {
-                                stSummaryEl.textContent = `FRENOS ${Math.round(t.brakeTempFrontC)}°C`;
-                                stSummaryEl.style.color = "#f97316";
+                                sumTxt = `FRENOS ${Math.round(t.brakeTempFrontC)}°C`; sumCol = "#f97316";
                             } else if (t.pitAutopilotActive) {
-                                stSummaryEl.textContent = "PILOTO AUTO BOXES";
-                                stSummaryEl.style.color = "#facc15";
+                                sumTxt = "PILOTO AUTO BOXES"; sumCol = "#facc15";
                             } else if (t.inPitLane) {
-                                stSummaryEl.textContent = "CALLE DE BOXES";
-                                stSummaryEl.style.color = "#facc15";
+                                sumTxt = "CALLE DE BOXES"; sumCol = "#facc15";
                             } else if (uniqueSurfCount > 0) {
-                                stSummaryEl.textContent = "MIXTO (SPLIT-μ)";
-                                stSummaryEl.style.color = "#facc15";
+                                sumTxt = "MIXTO (SPLIT-μ)"; sumCol = "#facc15";
                             } else if (t.offroadWheelCount >= 3) {
-                                stSummaryEl.textContent = (t.wheels[0] && t.wheels[0].surfaceLabel ? t.wheels[0].surfaceLabel : "CÉSPED").toUpperCase();
-                                stSummaryEl.style.color = "#f97316";
+                                sumTxt = (t.wheels[0] && t.wheels[0].surfaceLabel ? t.wheels[0].surfaceLabel : "CÉSPED").toUpperCase();
+                                sumCol = "#f97316";
                             } else if (t.onKerb) {
-                                stSummaryEl.textContent = t.kerbSausage ? "PIANO DISUASOR" : "PIANO GP";
-                                stSummaryEl.style.color = "#ff4d5a";
-                            } else {
-                                stSummaryEl.textContent = "ASFALTO SECO";
-                                stSummaryEl.style.color = "#22e58b";
+                                sumTxt = t.kerbSausage ? "PIANO DISUASOR" : "PIANO GP"; sumCol = "#ff4d5a";
                             }
+                            _setText(stSummaryEl, sumTxt);
+                            _setStyle(stSummaryEl, "color", sumCol);
                         }
                     }
                 }, 66);

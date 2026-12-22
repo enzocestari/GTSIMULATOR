@@ -99,8 +99,11 @@
                     pipe.imageProcessing.vignetteWeight = 0.85 + curve * 0.52;
                 }
                 if (pipe.chromaticAberration) {
-                    pipe.chromaticAberrationEnabled = curve > 0.02;
-                    if (curve > 0.02) {
+                    const wantCA = curve > 0.02;
+                    if (pipe.chromaticAberrationEnabled !== wantCA) {
+                        pipe.chromaticAberrationEnabled = wantCA;
+                    }
+                    if (wantCA) {
                         pipe.chromaticAberration.aberrationAmount = curve * 7.0;
                         pipe.chromaticAberration.radialIntensity = 1.0;
                     }

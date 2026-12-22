@@ -682,18 +682,25 @@
 
         async _tryLoadRealSamples() {
             const bands = [
-                { url: "./assets/sounds/f40_idle.wav", refRpm: 1300, lo: 800,  peak: 1400, hi: 3600 },
-                { url: "./assets/sounds/f40_mid.wav",  refRpm: 3800, lo: 2000, peak: 4000, hi: 6200 },
-                { url: "./assets/sounds/f40_high.wav", refRpm: 6600, lo: 4500, peak: 6800, hi: 9500 }
+                { urls: ["./assets/sounds/f40_idle.ogg", "./assets/sounds/f40_idle.wav"], refRpm: 1300, lo: 800,  peak: 1400, hi: 3600 },
+                { urls: ["./assets/sounds/f40_mid.ogg",  "./assets/sounds/f40_mid.wav"],  refRpm: 3800, lo: 2000, peak: 4000, hi: 6200 },
+                { urls: ["./assets/sounds/f40_high.ogg", "./assets/sounds/f40_high.wav"], refRpm: 6600, lo: 4500, peak: 6800, hi: 9500 }
             ];
 
             try {
                 const decoded = [];
                 for (const b of bands) {
-                    const resp = await fetch(b.url);
-                    if (!resp.ok) return;
-                    const buf = await resp.arrayBuffer();
-                    const rawBuf = await this.ac.decodeAudioData(buf);
+                    let rawBuf = null;
+                    for (const url of b.urls) {
+                        try {
+                            const resp = await fetch(url);
+                            if (!resp.ok) continue;
+                            const buf = await resp.arrayBuffer();
+                            rawBuf = await this.ac.decodeAudioData(buf);
+                            if (rawBuf) break;
+                        } catch (e) {}
+                    }
+                    if (!rawBuf) return;
                     const smoothBuf = makeSeamlessLoopBuffer(this.ac, rawBuf, 0.08);
                     decoded.push({ ...b, buffer: smoothBuf });
                 }

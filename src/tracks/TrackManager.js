@@ -886,29 +886,43 @@
     _upgradeTexture(tex, aniso = 8) {
       if (!tex) return;
       try {
+        const maxAniso = (this.ctx && this.ctx.graphics && typeof this.ctx.graphics.getMaxAnisotropy === "function")
+          ? this.ctx.graphics.getMaxAnisotropy()
+          : 6;
         tex.wrapU = BABYLON.Texture.WRAP_ADDRESSMODE;
         tex.wrapV = BABYLON.Texture.WRAP_ADDRESSMODE;
-        tex.anisotropicFilteringLevel = aniso;
+        tex.anisotropicFilteringLevel = Math.min(aniso, maxAniso);
         if (typeof tex.updateSamplingMode === "function") {
           tex.updateSamplingMode(BABYLON.Texture.TRILINEAR_SAMPLINGMODE);
         }
       } catch (e) {}
     }
 
-    _loadExternalTexture(url, scene, uScale, vScale, onReady) {
-      const probe = new Image();
-      probe.onload = () => {
-        try {
-          const tex = new BABYLON.Texture(url, scene, false, true, BABYLON.Texture.TRILINEAR_SAMPLINGMODE);
-          tex.wrapU = BABYLON.Texture.WRAP_ADDRESSMODE;
-          tex.wrapV = BABYLON.Texture.WRAP_ADDRESSMODE;
-          tex.uScale = uScale;
-          tex.vScale = vScale;
-          tex.anisotropicFilteringLevel = 8;
-          onReady(tex);
-        } catch (e) {}
+    _loadExternalTexture(urlOrUrls, scene, uScale, vScale, onReady) {
+      const urls = Array.isArray(urlOrUrls) ? urlOrUrls : [urlOrUrls];
+      let idx = 0;
+      const tryNext = () => {
+        if (idx >= urls.length) return;
+        const url = urls[idx++];
+        const probe = new Image();
+        probe.onload = () => {
+          try {
+            const maxAniso = (this.ctx && this.ctx.graphics && typeof this.ctx.graphics.getMaxAnisotropy === "function")
+              ? this.ctx.graphics.getMaxAnisotropy()
+              : 6;
+            const tex = new BABYLON.Texture(url, scene, false, true, BABYLON.Texture.TRILINEAR_SAMPLINGMODE);
+            tex.wrapU = BABYLON.Texture.WRAP_ADDRESSMODE;
+            tex.wrapV = BABYLON.Texture.WRAP_ADDRESSMODE;
+            tex.uScale = uScale;
+            tex.vScale = vScale;
+            tex.anisotropicFilteringLevel = maxAniso;
+            onReady(tex);
+          } catch (e) {}
+        };
+        probe.onerror = () => tryNext();
+        probe.src = url;
       };
-      probe.src = url;
+      tryNext();
     }
 
     _buildStaticMesh(scene, name, positions, uvs, indices, material, receiveShadows = false) {
@@ -923,10 +937,14 @@
       vd.applyToMesh(mesh);
 
       mesh.material = material;
+      if (material && !material.metadata?.gtDynamicMat) {
+        material.metadata = Object.assign(material.metadata || {}, { gtStaticFreezable: true });
+      }
       mesh.receiveShadows = !!receiveShadows;
       mesh.isPickable = false;
       mesh.parent = this.trackRoot;
       mesh.freezeWorldMatrix();
+      mesh.doNotSyncBoundingInfo = true;
       return mesh;
     }
 
@@ -1197,7 +1215,13 @@
           buildSobelNormal(ctx2.canvas);
         } catch (e) {}
       };
-      probe.src = "./assets/textures/asphalt_pbr.jpg";
+      probe.onerror = () => {
+        if (!probe.dataset.fbTried && probe.src.endsWith(".webp")) {
+          probe.dataset.fbTried = "1";
+          probe.src = "./assets/textures/asphalt_pbr.jpg";
+        }
+      };
+      probe.src = "./assets/textures/asphalt_pbr.webp";
 
       const mat = new BABYLON.PBRMaterial("gtAsphaltProMat", scene);
       mat.albedoTexture = diff;
@@ -1250,7 +1274,7 @@
       fb.update(true);
       fb.uScale = uScale;
       fb.vScale = vScale;
-      this._upgradeTexture(fb, 8);
+      this._upgradeTexture(fb, 6);
       mat.albedoTexture = fb;
 
       if (mat.detailMap) {
@@ -1261,9 +1285,13 @@
         mat.detailMap.roughnessBlendLevel = 0.14;
       }
 
-      this._loadExternalTexture("./assets/textures/verge_pbr.jpg", scene, uScale, vScale, (realTex) => {
+      this._loadExternalTexture(["./assets/textures/verge_pbr.webp", "./assets/textures/verge_pbr.jpg"], scene, uScale, vScale, (realTex) => {
+        const wasFrozen = !!mat.isFrozen;
+        if (wasFrozen) mat.unfreeze();
         mat.albedoTexture = realTex;
         mat.albedoColor = BABYLON.Color3.White();
+        try { fb.dispose(); } catch (e) {}
+        if (wasFrozen) mat.freeze();
       });
       return mat;
     }
@@ -1424,7 +1452,11 @@
               }
             }
           }
+          if (m.material instanceof BABYLON.PBRMaterial && !m.material.metadata?.gtDynamicMat) {
+            m.material.metadata = Object.assign(m.material.metadata || {}, { gtStaticFreezable: true });
+          }
           m.freezeWorldMatrix();
+          m.doNotSyncBoundingInfo = true;
         });
 
         if (kerbMeshes.length) {
@@ -2405,15 +2437,16 @@
         }
 
         if (!cd.length) return;
+        const resolvedUrl = pr.dataset.resolvedUrl || "./assets/textures/tree_monza.webp";
         const mgr = new BABYLON.SpriteManager(
           "monzaTreeSprites",
-          "./assets/textures/tree_monza.png",
+          resolvedUrl,
           cd.length,
-          { width: pr.naturalWidth || 512, height: pr.naturalHeight || 512 },
+          { width: pr.naturalWidth || 1024, height: pr.naturalHeight || 1024 },
           scene
         );
         mgr.isPickable = false;
-        if (mgr.texture) mgr.texture.anisotropicFilteringLevel = 4;
+        if (mgr.texture) mgr.texture.anisotropicFilteringLevel = 2;
 
         for (let k = 0; k < cd.length; k++) {
           const c = cd[k];
@@ -2431,7 +2464,15 @@
         }
         this.treeSpriteMgr = mgr;
       };
-      pr.src = "./assets/textures/tree_monza.png";
+      pr.onerror = () => {
+        if (!pr.dataset.fbTried) {
+          pr.dataset.fbTried = "1";
+          pr.dataset.resolvedUrl = "./assets/textures/tree_monza.png";
+          pr.src = "./assets/textures/tree_monza.png";
+        }
+      };
+      pr.dataset.resolvedUrl = "./assets/textures/tree_monza.webp";
+      pr.src = "./assets/textures/tree_monza.webp";
     }
 
     // =========================================================================

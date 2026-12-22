@@ -152,13 +152,15 @@
 
             const img = document.createElement("img");
             img.alt = "";
+            img.decoding = "async";
             img.style.cssText = [
                 "position:absolute",
                 "left:0px",
                 "top:0px",
+                "width:1000px",
+                "height:auto",
                 "max-width:none",
-                "transform-origin:50% 50.7%",
-                "filter:drop-shadow(0 5px 12px rgba(0,0,0,0.62))",
+                "transform-origin:0 0",
                 "will-change:transform"
             ].join(";");
 
@@ -168,18 +170,34 @@
                     this._glovesAspect = img.naturalWidth / img.naturalHeight;
                 }
             };
-            img.onerror = () => { this._glovesAvailable = false; wrap.style.display = "none"; };
-            img.src = "./assets/textures/driver_gloves.png";
+            img.onerror = () => {
+                if (!img.dataset.fbTried && img.src.endsWith(".webp")) {
+                    img.dataset.fbTried = "1";
+                    img.src = "./assets/textures/driver_gloves.png";
+                    return;
+                }
+                this._glovesAvailable = false;
+                wrap.style.display = "none";
+            };
 
             wrap.appendChild(img);
             document.body.appendChild(wrap);
             this._glovesWrap = wrap;
             this._glovesImg = img;
+            this._glovesLoadStarted = false;
+            this._lastGloveTransform = "";
         }
 
         _syncProjectedGloves() {
             if (!this._glovesWrap || !this._glovesImg || !this.ctx || !this.vehiclePhysics) return;
-            const isCockpit = this._glovesAvailable && this.ctx.state.get("cameraMode") === "cockpit";
+            const wantCockpit = this.ctx.state.get("cameraMode") === "cockpit";
+            const need3dGloves = wantCockpit && (!this.currentSpec || this.currentSpec.id !== "ferrari_f40");
+            // Carga diferida: no descarga driver_gloves.webp en el F40 (que usa CockpitOverlay2D) ni fuera de cabina 3D
+            if (need3dGloves && !this._glovesLoadStarted) {
+                this._glovesLoadStarted = true;
+                this._glovesImg.src = "./assets/textures/driver_gloves.webp";
+            }
+            const isCockpit = this._glovesAvailable && need3dGloves;
             if (!isCockpit) {
                 if (this._glovesWrap.style.display !== "none") this._glovesWrap.style.display = "none";
                 return;
@@ -219,13 +237,14 @@
             rimPx = Math.max(vh * 0.16, Math.min(vh * 0.28, rimPx));
 
             const imgW = (rimPx * 2.02) / 0.416;
-            const imgH = imgW / this._glovesAspect;
-            const tx = cx - imgW * 0.50;
-            const ty = cy - imgH * 0.507;
-
-            this._glovesImg.style.width = imgW.toFixed(1) + "px";
-            this._glovesImg.style.height = imgH.toFixed(1) + "px";
-            this._glovesImg.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) rotate(${this._wheelVisualDeg.toFixed(1)}deg)`;
+            const scale = imgW / 1000.0;
+            const baseH = 1000.0 / this._glovesAspect;
+            // 100% GPU-composited transform (cero layout reflow por frame)
+            const tf = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) rotate(${this._wheelVisualDeg.toFixed(1)}deg) scale(${scale.toFixed(4)}) translate3d(-500px, ${(-baseH * 0.507).toFixed(1)}px, 0)`;
+            if (tf !== this._lastGloveTransform) {
+                this._lastGloveTransform = tf;
+                this._glovesImg.style.transform = tf;
+            }
         }
 
         async attachToVehicle(vehiclePhysics) {
@@ -387,12 +406,19 @@
                 this.activeLoadedRoot = gltfRoot;
                 this.isGLBLoaded = true;
 
+                const SHADOW_SKIP_RE = /light_|glass|window|interior|dash|gauge|pedal|steering|seat|badge|caliper|rotor|headliner|racenumber|licenseplate|housing|grille|kevlar|engine_v8|underbody/i;
+                this._exhaustLitMeshes = [];
                 res.meshes.forEach((m) => {
                     if (!m.getTotalVertices || m.getTotalVertices() === 0) return;
+                    m.isPickable = false;
                     m.receiveShadows = false;
                     const nm = (m.name || "").toLowerCase();
-                    if (!nm.includes("light_") && !nm.includes("glass")) {
+                    const matNm = (m.material && m.material.name ? m.material.name : "").toLowerCase();
+                    if (!SHADOW_SKIP_RE.test(nm) && !SHADOW_SKIP_RE.test(matNm)) {
                         this.ctx.graphics.registerShadowCaster(m);
+                    }
+                    if (/chassis|body_paint|body_carbon|body_coloured|body_base|enginecover/i.test(nm)) {
+                        this._exhaustLitMeshes.push(m);
                     }
                 });
 
@@ -565,6 +591,19 @@
                     if (!EXCLUDE_NON_LIGHT_RE.test(nm) && STRICT_REV_LIGHT_RE.test(nm)) {
                         this._registerReverseMaterial(mat);
                     }
+                }
+            }
+
+            // Marcar materiales estáticos del vehículo como congelables (WebGPU-safe tras warmup)
+            const dynamicMats = new Set([
+                this.mats.paint, this.mats.caliper, this.mats.rotorFront, this.mats.rotorRear,
+                this.mats.headHigh, this.mats.turnL, this.mats.turnR,
+                ...this._brakeMats, ...this._reverseMats
+            ]);
+            for (let i = 0; i < uniqueMats.length; i++) {
+                const mat = uniqueMats[i].mat;
+                if (mat && !dynamicMats.has(mat)) {
+                    mat.metadata = Object.assign(mat.metadata || {}, { gtStaticFreezable: true });
                 }
             }
         }
@@ -975,6 +1014,13 @@
             this.exhaustLight.diffuse = new BABYLON.Color3(1.0, 0.56, 0.16);
             this.exhaustLight.range = 2.2;
             this.exhaustLight.intensity = 0.0;
+            // Limita la PointLight de llamarada solo a la carrocería trasera (evita encarecer shaders de toda la pista)
+            if (Array.isArray(this._exhaustLitMeshes) && this._exhaustLitMeshes.length > 0) {
+                this.exhaustLight.includedOnlyMeshes = this._exhaustLitMeshes.slice();
+            }
+            this._flamesVisible = false;
+            this._lastRevInt = -1;
+            this._lastHeadHighInt = -1;
         }
 
         applyPaint(paintId, saveState = true) {
@@ -1147,41 +1193,51 @@
                 }
             }
 
-            // 5. Luz de reversa blanca al activar botón R
+            // 5. Luz de reversa blanca al activar botón R (dirty-checked)
             const revInt = veh.gear === -1 ? 3.2 : 0.0;
-            for (let i = 0; i < this._reverseMats.length; i++) {
-                const rm = this._reverseMats[i];
-                if (!rm) continue;
-                rm.emissiveColor.set(1.0, 0.98, 0.92);
-                rm.emissiveIntensity = revInt;
+            if (revInt !== this._lastRevInt) {
+                this._lastRevInt = revInt;
+                for (let i = 0; i < this._reverseMats.length; i++) {
+                    const rm = this._reverseMats[i];
+                    if (!rm) continue;
+                    rm.emissiveColor.set(1.0, 0.98, 0.92);
+                    rm.emissiveIntensity = revInt;
+                }
             }
 
             if (this.mats.headHigh) {
-                this.mats.headHigh.emissiveColor.set(1.0, 0.96, 0.84);
-                this.mats.headHigh.emissiveIntensity = this.rigControls.highBeams ? (0.4 + this._animPos.popUp * 4.0) : 0.0;
+                const hhInt = this.rigControls.highBeams ? (0.4 + this._animPos.popUp * 4.0) : 0.0;
+                if (Math.abs(hhInt - this._lastHeadHighInt) > 0.005) {
+                    this._lastHeadHighInt = hhInt;
+                    this.mats.headHigh.emissiveColor.set(1.0, 0.96, 0.84);
+                    this.mats.headHigh.emissiveIntensity = hhInt;
+                }
             }
 
             // 6. Llamaradas de escape de doble núcleo y humo/polvo calibrado
             if (this.popFlashTimer > 0) this.popFlashTimer = Math.max(0, this.popFlashTimer - safeDt);
             const showFlame = this.popFlashTimer > 0.01;
-            for (let i = 0; i < this.flameMeshes.length; i++) {
-                const pair = this.flameMeshes[i];
-                if (showFlame) {
-                    const isC = (i === 1);
-                    const vis = isC ? true : (Math.random() > 0.25);
-                    pair.outer.isVisible = vis;
-                    pair.core.isVisible = vis;
-                    if (vis) {
-                        const len = (isC ? 1.15 : 0.85) * (0.65 + Math.random() * 0.65);
-                        const wSc = 0.85 + Math.random() * 0.30;
-                        pair.outer.scaling.set(wSc, len, wSc);
+            if (showFlame || this._flamesVisible) {
+                this._flamesVisible = showFlame;
+                for (let i = 0; i < this.flameMeshes.length; i++) {
+                    const pair = this.flameMeshes[i];
+                    if (showFlame) {
+                        const isC = (i === 1);
+                        const vis = isC ? true : (Math.random() > 0.25);
+                        pair.outer.isVisible = vis;
+                        pair.core.isVisible = vis;
+                        if (vis) {
+                            const len = (isC ? 1.15 : 0.85) * (0.65 + Math.random() * 0.65);
+                            const wSc = 0.85 + Math.random() * 0.30;
+                            pair.outer.scaling.set(wSc, len, wSc);
+                        }
+                    } else {
+                        pair.outer.isVisible = false;
+                        pair.core.isVisible = false;
                     }
-                } else {
-                    pair.outer.isVisible = false;
-                    pair.core.isVisible = false;
                 }
+                if (this.exhaustLight) this.exhaustLight.intensity = showFlame ? (0.85 + Math.random() * 0.45) : 0.0;
             }
-            if (this.exhaustLight) this.exhaustLight.intensity = showFlame ? (0.85 + Math.random() * 0.45) : 0.0;
 
             this._updateTirePuffs(safeDt, veh);
         }

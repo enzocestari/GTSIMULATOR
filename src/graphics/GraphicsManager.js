@@ -115,9 +115,60 @@
             this._sunUp = BABYLON.Vector3.Cross(this.sunDir, this._sunRight).normalize();
 
             this._shadowCasters = new Set();
+            this._frozenStaticMats = new Set();
+            this._freezeGen = 0;
             this._ecoThermalMode = true;
             this._lastClientW = 0;
             this._lastClientH = 0;
+        }
+
+        getMaxAnisotropy() {
+            const id = this.currentPreset ? this.currentPreset.id : "high";
+            if (id === "low") return 2;
+            if (id === "medium") return 4;
+            if (id === "ultra") return 8;
+            return 6;
+        }
+
+        unfreezeStaticMaterials() {
+            this._freezeGen++;
+            for (const mat of this._frozenStaticMats) {
+                try {
+                    if (mat && mat.isFrozen) mat.unfreeze();
+                } catch (e) {}
+            }
+            this._frozenStaticMats.clear();
+        }
+
+        freezeStaticMaterialsAfterReady(scene = this.scene) {
+            if (!scene || !Array.isArray(scene.materials)) return;
+            const gen = ++this._freezeGen;
+            const doFreeze = () => {
+                if (gen !== this._freezeGen || !this.scene || this.scene.isDisposed) return;
+                // Esperar 2 cuadros completos renderizados para seguridad 100% WebGPU/WebGL2
+                requestAnimationFrame(() => {
+                    if (gen !== this._freezeGen || !this.scene || this.scene.isDisposed) return;
+                    requestAnimationFrame(() => {
+                        if (gen !== this._freezeGen || !this.scene || this.scene.isDisposed) return;
+                        const mats = this.scene.materials || [];
+                        for (let i = 0; i < mats.length; i++) {
+                            const mat = mats[i];
+                            if (!mat || mat.isFrozen) continue;
+                            if (mat.metadata && mat.metadata.gtStaticFreezable) {
+                                try {
+                                    mat.freeze();
+                                    this._frozenStaticMats.add(mat);
+                                } catch (e) {}
+                            }
+                        }
+                    });
+                });
+            };
+            try {
+                scene.executeWhenReady(doFreeze);
+            } catch (e) {
+                doFreeze();
+            }
         }
 
         init(camera) {
@@ -396,7 +447,9 @@
             }
 
             try {
-                const pipe = new BABYLON.DefaultRenderingPipeline("gt7Pipeline", true, this.scene, [this.camera]);
+                // Cuando bloom está desactivado, RGBA8 ahorra 50% de ancho de banda en GPU móvil manteniendo ACES Filmic idéntico
+                const useHdr = !!useBloom;
+                const pipe = new BABYLON.DefaultRenderingPipeline("gt7Pipeline", useHdr, this.scene, [this.camera]);
                 pipe.samples = preset.msaaSamples || 1;
                 pipe.fxaaEnabled = !!preset.fxaa;
 
@@ -440,6 +493,7 @@
             const preset = GRAPHICS_PRESETS[presetId] || GRAPHICS_PRESETS.high;
             this.currentPreset = preset;
 
+            this.unfreezeStaticMaterials();
             this.syncCanvasSize(true);
 
             if (this.scene && preset.fogDensity !== undefined) {
@@ -452,6 +506,7 @@
 
             this.state.set("graphicsPreset", preset.id, true);
             this.bus.emit("graphics:presetApplied", preset);
+            this.freezeStaticMaterialsAfterReady(this.scene);
             return preset;
         }
 
@@ -507,6 +562,7 @@
         }
 
         dispose() {
+            this.unfreezeStaticMaterials();
             if (this.pipeline) { try { this.pipeline.dispose(); } catch (e) {} this.pipeline = null; }
             if (this.shadowGenerator) { try { this.shadowGenerator.dispose(); } catch (e) {} this.shadowGenerator = null; }
             if (this.envProbe) { try { this.envProbe.dispose(); } catch (e) {} this.envProbe = null; }

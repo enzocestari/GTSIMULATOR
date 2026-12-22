@@ -149,7 +149,13 @@
       this._spriteMgrs = [];
     }
 
-    _trackMat(m) { if (m) this._materials.push(m); return m; }
+    _trackMat(m) {
+      if (m) {
+        m.metadata = Object.assign(m.metadata || {}, { gtStaticFreezable: true });
+        this._materials.push(m);
+      }
+      return m;
+    }
     _trackTex(t) { if (t) this._textures.push(t); return t; }
 
     dispose() {
@@ -1510,7 +1516,7 @@
       }
     }
 
-    // 9. Segunda y tercera línea de bosque denso del parque (1 solo SpriteManager ultra liviano)
+    // 9. Segunda y tercera línea de bosque denso del parque (1 solo SpriteManager ultra liviano con culling por sector)
     _buildSecondaryForestLayer(trackMgr, scene) {
       const tl = trackMgr.totalLength || 5793;
       const rng = createRng(7719);
@@ -1520,6 +1526,9 @@
         const hit = sampleAtDist(trackMgr, d);
         if (!hit || !hit.s) continue;
         const s = hit.s;
+        const secIdx = (typeof trackMgr._sectorIndexForSample === "function")
+          ? trackMgr._sectorIndexForSample(hit.idx)
+          : 0;
 
         for (const side of [-1, 1]) {
           if (isBlockedByPit(trackMgr, s, side)) continue;
@@ -1541,7 +1550,8 @@
               z: s.pos.z + s.right.z * lat + s.flatTan.z * jitterT,
               w: h * (0.80 + rng() * 0.28),
               h,
-              tint: 0.72 + rng() * 0.24
+              tint: 0.72 + rng() * 0.24,
+              sectorIdx: secIdx
             });
           }
         }
@@ -1549,26 +1559,50 @@
 
       if (!positions.length) return;
 
-      try {
-        const mgr = new BABYLON.SpriteManager(
-          "scnForestCanopyMgr",
-          "./assets/textures/tree_monza.png",
-          positions.length,
-          { width: 512, height: 512 },
-          scene
-        );
-        mgr.fogEnabled = true;
-        this._spriteMgrs.push(mgr);
+      const buildWithUrl = (texUrl, natW, natH) => {
+        if (!this._root || this._root.isDisposed()) return;
+        try {
+          const mgr = new BABYLON.SpriteManager(
+            "scnForestCanopyMgr",
+            texUrl,
+            positions.length,
+            { width: natW || 1024, height: natH || 1024 },
+            scene
+          );
+          mgr.isPickable = false;
+          mgr.fogEnabled = true;
+          if (mgr.texture) mgr.texture.anisotropicFilteringLevel = 2;
+          this._spriteMgrs.push(mgr);
 
-        for (let i = 0; i < positions.length; i++) {
-          const p = positions[i];
-          const sp = new BABYLON.Sprite("scnForestTree_" + i, mgr);
-          sp.position.set(p.x, p.y, p.z);
-          sp.width = p.w;
-          sp.height = p.h;
-          sp.color = new BABYLON.Color4(p.tint * 0.90, p.tint, p.tint * 0.86, 1.0);
-        }
-      } catch (e) {}
+          const sectors = trackMgr._sectors || [];
+          for (let i = 0; i < positions.length; i++) {
+            const p = positions[i];
+            const sp = new BABYLON.Sprite("scnForestTree_" + i, mgr);
+            sp.position.set(p.x, p.y, p.z);
+            sp.width = p.w;
+            sp.height = p.h;
+            sp.invertU = (i % 2 === 1);
+            sp.color = new BABYLON.Color4(p.tint * 0.90, p.tint, p.tint * 0.86, 1.0);
+            const sec = sectors[p.sectorIdx];
+            if (sec && Array.isArray(sec.sprites)) {
+              sp.isVisible = !!sec.visible;
+              sec.sprites.push(sp);
+            }
+          }
+        } catch (e) {}
+      };
+
+      const urls = ["./assets/textures/tree_monza.webp", "./assets/textures/tree_monza.png"];
+      let uIdx = 0;
+      const tryNext = () => {
+        if (uIdx >= urls.length) return;
+        const url = urls[uIdx++];
+        const pr = new Image();
+        pr.onload = () => buildWithUrl(url, pr.naturalWidth, pr.naturalHeight);
+        pr.onerror = () => tryNext();
+        pr.src = url;
+      };
+      tryNext();
     }
   }
 
