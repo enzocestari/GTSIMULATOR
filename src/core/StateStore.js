@@ -7,7 +7,7 @@
     const STORAGE_KEY = "gtsim_state_v2";
     const ALLOWED_VEHICLES = ["ferrari_f40", "aston_vantage_gte"];
     const ALLOWED_TRACKS = ["monza_gp", "interlagos_gp", "laguna_seca", "spa_gp"];
-    const ALLOWED_RACE_MODES = ["vs_ai", "time_trial"];
+    const ALLOWED_RACE_MODES = ["time_trial", "vs_ai"];
     const ALLOWED_AI_LEVELS = ["off", "easy", "medium", "pro"];
 
     const DEFAULT_STATE = {
@@ -15,8 +15,9 @@
         selectedVehicleId: "ferrari_f40",
         selectedTrackId: "monza_gp",
         selectedPaintId: "rosso_corsa",
-        raceMode: "vs_ai",             // vs_ai | time_trial
-        aiRivalLevel: "medium",        // off | easy | medium | pro
+        raceMode: "time_trial",        // time_trial (principal) | vs_ai
+        raceModeVer: 2,
+        aiRivalLevel: "off",           // off | easy | medium | pro
         aiRivalLastDiff: "medium",     // easy | medium | pro
         ghostEnabled: true,            // Sombra de mejor vuelta ON/OFF
         graphicsPreset: "high",        // low | medium | high | ultra
@@ -65,9 +66,13 @@
                     ? parsed.selectedTrackId
                     : "monza_gp";
                 const safePaint = safeVid === "aston_vantage_gte" ? "factory_livery" : "rosso_corsa";
-                const safeRaceMode = ALLOWED_RACE_MODES.includes(parsed.raceMode)
+                let safeRaceMode = ALLOWED_RACE_MODES.includes(parsed.raceMode)
                     ? parsed.raceMode
                     : base.raceMode;
+                if (parsed.raceModeVer !== 2) {
+                    // Migración única: Contra Reloj pasa a ser el modo de juego principal por defecto
+                    safeRaceMode = "time_trial";
+                }
                 const safeAiLast = ["easy", "medium", "pro"].includes(parsed.aiRivalLastDiff)
                     ? parsed.aiRivalLastDiff
                     : base.aiRivalLastDiff;
@@ -99,6 +104,7 @@
                     selectedTrackId: safeTid,
                     selectedPaintId: safePaint,
                     raceMode: safeRaceMode,
+                    raceModeVer: 2,
                     aiRivalLevel: safeAiLevel,
                     aiRivalLastDiff: safeAiLast,
                     ghostEnabled: safeGhost,
@@ -124,6 +130,7 @@
                     selectedTrackId: this._state.selectedTrackId,
                     selectedPaintId: this._state.selectedPaintId,
                     raceMode: this._state.raceMode,
+                    raceModeVer: 2,
                     aiRivalLevel: this._state.aiRivalLevel,
                     aiRivalLastDiff: this._state.aiRivalLastDiff,
                     ghostEnabled: this._state.ghostEnabled,
@@ -152,7 +159,7 @@
                 value = "monza_gp";
             }
             if (key === "raceMode" && !ALLOWED_RACE_MODES.includes(value)) {
-                value = "vs_ai";
+                value = "time_trial";
             }
             if (key === "aiRivalLevel" && !ALLOWED_AI_LEVELS.includes(value)) {
                 value = "off";

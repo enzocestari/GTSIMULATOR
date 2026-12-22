@@ -1313,8 +1313,8 @@
                     <div id="tsSelectedCarBadge" class="gt-ts-car-badge">🏎️ Ferrari F40 '87</div>
                 </div>
                 <div class="gt-ts-mode-switch" role="tablist" aria-label="Tipo de juego">
-                    <button type="button" id="btnModeVsAi" class="gt-mode-btn active">⚔️ 1 · JUGADOR VS IA</button>
-                    <button type="button" id="btnModeTimeTrial" class="gt-mode-btn">⏱️ 2 · CONTRA RELOJ</button>
+                    <button type="button" id="btnModeTimeTrial" class="gt-mode-btn active tt">⏱️ 1 · CONTRA RELOJ</button>
+                    <button type="button" id="btnModeVsAi" class="gt-mode-btn">⚔️ 2 · JUGADOR VS IA</button>
                 </div>
             </div>
 
@@ -1356,7 +1356,7 @@
                         <div class="gt-ts-stat"><span>TU RÉCORD</span><strong id="tsStatBest" class="best">--:--.-</strong></div>
                     </div>
 
-                    <div id="tsAiConfigRow" class="gt-ts-mode-panel">
+                    <div id="tsAiConfigRow" class="gt-ts-mode-panel hidden">
                         <div class="gt-ts-mode-lbl">
                             <span>RIVAL IA · MISMO AUTO</span>
                             <small>Elegí la dificultad del rival en pista</small>
@@ -1368,7 +1368,7 @@
                         </div>
                     </div>
 
-                    <div id="tsGhostConfigRow" class="gt-ts-mode-panel hidden">
+                    <div id="tsGhostConfigRow" class="gt-ts-mode-panel">
                         <div class="gt-ts-mode-lbl">
                             <span>👻 SOMBRA DE MEJOR VUELTA</span>
                             <small>Holograma de tu récord personal en esta pista</small>
@@ -1380,7 +1380,7 @@
 
             <div class="gt-ts-actions">
                 <button type="button" id="btnBackToGarage" class="gt-btn-ghost">← VOLVER AL GARAGE</button>
-                <button type="button" id="btnStartTrack" class="gt-btn-primary">🏁 INICIAR CARRERA</button>
+                <button type="button" id="btnStartTrack" class="gt-btn-primary">⏱️ INICIAR CONTRA RELOJ</button>
             </div>
         </div>
     </div>

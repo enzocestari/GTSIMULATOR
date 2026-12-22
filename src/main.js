@@ -1377,8 +1377,8 @@
                     tsStatBest.textContent = (savedBest && savedBest.timeSec > 0) ? formatTime(savedBest.timeSec) : "--:--.-";
                 }
 
-                // 4. Modo de Juego (1: Jugador vs IA | 2: Jugador vs Contra Reloj)
-                const rMode = sim.state.get("raceMode") || "vs_ai";
+                // 4. Modo de Juego (1: Contra Reloj [principal] | 2: Jugador vs IA)
+                const rMode = sim.state.get("raceMode") || "time_trial";
                 const isVsAi = rMode === "vs_ai";
                 if (btnModeVsAi) {
                     btnModeVsAi.classList.toggle("active", isVsAi);
@@ -1682,7 +1682,7 @@
                         ghostMgr.setContext(activeTrackId, spec);
                         ghostMgr.setEnabled(sim.state.get("ghostEnabled") !== false);
                     }
-                    const wantRaceMode = sim.state.get("raceMode") || "vs_ai";
+                    const wantRaceMode = sim.state.get("raceMode") || "time_trial";
                     const wantAiLevel = wantRaceMode === "time_trial"
                         ? "off"
                         : (sim.state.get("aiRivalLevel") !== "off" ? sim.state.get("aiRivalLevel") : (sim.state.get("aiRivalLastDiff") || "medium"));
