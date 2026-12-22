@@ -491,14 +491,15 @@
             rim.specular = new BABYLON.Color3(0.75, 0.88, 1.0);
             rim.intensity = 1.05;
 
-            // IBL 128px render-once para reflejos limpios en pintura
+            // IBL de estudio horneado en CPU (RawCubeTexture RGBA8 + SphericalPolynomial):
+            // Cero ReflectionProbe / cero conflicto lectura-escritura de textura en WebGPU Android (evita auto/piso negros)
             try {
-                const probe = new BABYLON.ReflectionProbe("srEnvProbe", 128, scene, true);
-                probe.renderList.push(dome, sb1, floor);
-                probe.refreshRate = BABYLON.RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
-                this._studioProbe = probe;
-                scene.environmentTexture = probe.cubeTexture;
-                scene.environmentIntensity = 1.15;
+                const envTex = this._createStudioEnvTexture(scene, 64);
+                if (envTex) {
+                    this._studioEnvTex = envTex;
+                    scene.environmentTexture = envTex;
+                    scene.environmentIntensity = 0.68;
+                }
             } catch (e) {}
 
             scene.imageProcessingConfiguration.toneMappingEnabled = true;
@@ -545,6 +546,117 @@
                 if (pi.type === BABYLON.PointerEventTypes.POINTERDOWN) this._isDragging = true;
                 else if (pi.type === BABYLON.PointerEventTypes.POINTERUP) this._isDragging = false;
             });
+        }
+
+        _createStudioEnvTexture(scene, size = 64) {
+            if (!BABYLON.RawCubeTexture || !scene) return null;
+            const sz = Math.max(32, Math.min(128, size | 0));
+            const toSrgbByte = (lin) => {
+                const v = Math.max(0, Math.min(1, lin));
+                return Math.round(Math.pow(v, 1 / 2.2) * 255);
+            };
+            const smooth = (e0, e1, x) => {
+                const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+                return t * t * (3 - 2 * t);
+            };
+
+            const faceDirs = [
+                (s, t) => [ 1, -t, -s],
+                (s, t) => [-1, -t,  s],
+                (s, t) => [ s,  1,  t],
+                (s, t) => [ s, -1, -t],
+                (s, t) => [ s, -t,  1],
+                (s, t) => [-s, -t, -1]
+            ];
+
+            const sh = (BABYLON.SphericalHarmonics && BABYLON.SphericalPolynomial) ? new BABYLON.SphericalHarmonics() : null;
+            const tmpDir = sh ? new BABYLON.Vector3() : null;
+            const tmpCol = sh ? new BABYLON.Color3() : null;
+            let shWeightSum = 0;
+            const shStep = Math.max(1, Math.floor(sz / 16));
+
+            const faces = faceDirs.map((toDir) => {
+                const data = new Uint8Array(sz * sz * 4);
+                for (let y = 0; y < sz; y++) {
+                    const tv = (2 * y + 1) / sz - 1;
+                    for (let x = 0; x < sz; x++) {
+                        const su = (2 * x + 1) / sz - 1;
+                        const d = toDir(su, tv);
+                        const len = Math.hypot(d[0], d[1], d[2]) || 1;
+                        const nx = d[0] / len;
+                        const ny = d[1] / len;
+                        const nz = d[2] / len;
+
+                        // Base estudio GT7: cúpula azul pizarra oscura arriba, rebote sobrio abajo
+                        let r, g, b;
+                        if (ny >= 0) {
+                            const k = smooth(0.0, 0.75, ny);
+                            r = 0.065 + 0.055 * k;
+                            g = 0.088 + 0.072 * k;
+                            b = 0.135 + 0.095 * k;
+                        } else {
+                            const k = smooth(0.0, -0.55, ny);
+                            r = 0.045 * (1 - 0.40 * k);
+                            g = 0.058 * (1 - 0.40 * k);
+                            b = 0.082 * (1 - 0.35 * k);
+                        }
+
+                        // Softbox cenital alargado (franja blanca automotriz sobre techo y capó)
+                        if (ny > 0.35) {
+                            const sbX = smooth(0.50, 0.20, Math.abs(nx));
+                            const sbZ = smooth(0.74, 0.38, Math.abs(nz));
+                            const sbY = smooth(0.48, 0.82, ny);
+                            const sb = sbX * sbZ * sbY;
+                            r += sb * 0.90;
+                            g += sb * 0.92;
+                            b += sb * 0.96;
+                        }
+
+                        // Paneles laterales sutiles para perfilar guardabarros y líneas de carrocería
+                        const sideBand = smooth(0.03, 0.22, ny) * smooth(0.46, 0.24, ny);
+                        const sideFill = sideBand * (0.14 + 0.14 * Math.abs(nx));
+                        r += sideFill * 0.76;
+                        g += sideFill * 0.86;
+                        b += sideFill * 1.00;
+
+                        const lr = Math.min(1.0, r);
+                        const lg = Math.min(1.0, g);
+                        const lb = Math.min(1.0, b);
+
+                        const o = (y * sz + x) * 4;
+                        data[o]     = toSrgbByte(lr);
+                        data[o + 1] = toSrgbByte(lg);
+                        data[o + 2] = toSrgbByte(lb);
+                        data[o + 3] = 255;
+
+                        if (sh && (x % shStep === 0) && (y % shStep === 0)) {
+                            const w = 1.0 / Math.pow(1 + su * su + tv * tv, 1.5);
+                            tmpDir.set(nx, ny, nz);
+                            tmpCol.set(lr, lg, lb);
+                            sh.addLight(tmpDir, tmpCol, w);
+                            shWeightSum += w;
+                        }
+                    }
+                }
+                return data;
+            });
+
+            const fmt = (BABYLON.Constants && BABYLON.Constants.TEXTUREFORMAT_RGBA !== undefined)
+                ? BABYLON.Constants.TEXTUREFORMAT_RGBA : 5;
+            const typ = (BABYLON.Constants && BABYLON.Constants.TEXTURETYPE_UNSIGNED_BYTE !== undefined)
+                ? BABYLON.Constants.TEXTURETYPE_UNSIGNED_BYTE : 0;
+            const samp = (BABYLON.Constants && BABYLON.Constants.TEXTURE_TRILINEAR_SAMPLINGMODE !== undefined)
+                ? BABYLON.Constants.TEXTURE_TRILINEAR_SAMPLINGMODE : 3;
+
+            const tex = new BABYLON.RawCubeTexture(scene, faces, sz, fmt, typ, true, false, samp);
+            tex.name = "srStudioEnvCube";
+            tex.gammaSpace = true;
+            if (sh && shWeightSum > 0) {
+                sh.scaleInPlace((Math.PI * 4) / shWeightSum);
+                sh.convertIncidentRadianceToIrradiance();
+                tex.sphericalPolynomial = BABYLON.SphericalPolynomial.FromHarmonics(sh);
+            }
+            return tex;
         }
 
         async _waitForGpuFrames(scene, count = 2) {
@@ -630,9 +742,6 @@
 
             this._startStudioLoop();
             await this._waitForGpuFrames(this._studioScene, 2);
-            if (this._studioProbe && this._studioProbe.cubeTexture && typeof this._studioProbe.cubeTexture.resetRefreshCounter === "function") {
-                try { this._studioProbe.cubeTexture.resetRefreshCounter(); } catch (e) {}
-            }
             await this._loadStudioVehicle(this._activeId, true);
 
             this._renderCarousel();
@@ -642,9 +751,6 @@
             if (this._optModalEl) this._optModalEl.classList.add("hidden");
 
             if (this.onShowLoading) this.onShowLoading(95, "Renderizando vehículo...");
-            if (this._studioProbe && this._studioProbe.cubeTexture && typeof this._studioProbe.cubeTexture.resetRefreshCounter === "function") {
-                try { this._studioProbe.cubeTexture.resetRefreshCounter(); } catch (e) {}
-            }
             await this._waitForGpuFrames(this._studioScene, 2);
             this._busy = false;
             if (this.onHideLoading) this.onHideLoading();
