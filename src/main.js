@@ -1,0 +1,1921 @@
+// src/main.js — Orquestador Principal GTsimulation (v3.13 — Entorno GP Realista + Cero Marcas Reales + Pit Stop v5.5 / PitProps v2.2)
+// - Sincronizado al 100% con TireModel.js v2.4, SurfacePhysics.js v2.2, VehiclePhysics.js v5.5,
+//   TrackManager.js v4.3, TrackSceneryBuilder.js v1.0, PitLaneBuilder.js v1.2, PitPropsManager.js v2.2,
+//   VehicleManager.js v2.2, AudioEngine.js v3.3 y data/tracks/monza_gp.js v2.0
+// - v3.13:
+//   * Auto-carga `./src/tracks/TrackSceneryBuilder.js` (sin tocar index.html) y construye el entorno GP completo en los 24 sectores
+//   * Limpia automáticamente cualquier texto heredado de circuitos reales o siglas externas en carga y selector (`Autódromo Veloz GP • ONK`)
+//   * Mantiene intactos la sincronía del modal de boxes (umbral 0.1 L, tiresDur 3.30 s, fuelDur >= 1.35 s), `XX VTS` y preview 3D de compuestos
+(function (GT) {
+    "use strict";
+
+    const ALLOWED_VEHICLES = new Set(["ferrari_f40", "aston_vantage_gte"]);
+    const WEAR_MULT_CYCLE = [1, 5, 10, 0];
+
+    function clamp(v, min, max) {
+        return v < min ? min : (v > max ? max : v);
+    }
+
+    function formatTime(t) {
+        const s = Math.max(0, Number.isFinite(t) ? t : 0);
+        const mins = Math.floor(s / 60);
+        const secs = Math.floor(s % 60);
+        const tenths = Math.floor((s * 10) % 10);
+        return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${tenths}`;
+    }
+
+    function fmtForceKn(newtons) {
+        const kn = (Number.isFinite(newtons) ? newtons : 0) / 1000.0;
+        return (kn >= 0 ? "+" : "") + kn.toFixed(1);
+    }
+
+    function cleanCamLabel(rawLabel) {
+        if (!rawLabel) return "PRO";
+        const cleaned = String(rawLabel)
+            .replace(/^[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ]+/, "")
+            .replace(/^GT7\s+/i, "")
+            .trim();
+        return cleaned || "PRO";
+    }
+
+    function sanitizeBrandText(text) {
+        if (!text) return "";
+        return String(text)
+            .replace(/Autodromo\s+Nazionale\s+Monza/gi, "Autódromo Veloz GP")
+            .replace(/MONZA\s*GP/gi, "VELOZ GP")
+            .replace(/MONZIA\s*GP/gi, "VELOZ GP")
+            .replace(/\bMonza\b/gi, "VELOZ GP")
+            .replace(/\bMonzia\b/gi, "VELOZ GP")
+            .replace(/\bFIA\b/g, "ONK");
+    }
+
+    function sanitizeTrackSelectBranding(overlayEl, trackSpec) {
+        if (!overlayEl) return;
+        const name = (trackSpec && trackSpec.name) || "Autódromo Veloz GP";
+        const shortName = (trackSpec && trackSpec.shortName) || "VELOZ GP";
+        const country = (trackSpec && trackSpec.country) || "Circuito ONK";
+        try {
+            const walker = document.createTreeWalker(overlayEl, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = walker.nextNode())) {
+                const raw = node.nodeValue;
+                if (!raw || !raw.trim()) continue;
+                const next = raw
+                    .replace(/Autodromo\s+Nazionale\s+Monza/gi, name)
+                    .replace(/MONZA\s*GP/gi, shortName)
+                    .replace(/MONZIA\s*GP/gi, shortName)
+                    .replace(/\bMonza\b/gi, shortName)
+                    .replace(/\bMonzia\b/gi, shortName)
+                    .replace(/\bItalia\b/gi, country)
+                    .replace(/\bFIA\b/g, "ONK");
+                if (next !== raw) node.nodeValue = next;
+            }
+        } catch (e) {}
+    }
+
+    function ensureTrackSceneryScript() {
+        if (GT.TrackSceneryBuilder) return Promise.resolve(true);
+        return new Promise((resolve) => {
+            const existing = document.querySelector('script[data-gt-scenery="1"], script[src*="TrackSceneryBuilder.js"]');
+            if (existing) {
+                if (GT.TrackSceneryBuilder) { resolve(true); return; }
+                existing.addEventListener("load", () => resolve(!!GT.TrackSceneryBuilder), { once: true });
+                existing.addEventListener("error", () => resolve(false), { once: true });
+                setTimeout(() => resolve(!!GT.TrackSceneryBuilder), 3000);
+                return;
+            }
+            const sc = document.createElement("script");
+            sc.src = "./src/tracks/TrackSceneryBuilder.js";
+            sc.async = false;
+            sc.dataset.gtScenery = "1";
+            sc.onload = () => resolve(!!GT.TrackSceneryBuilder);
+            sc.onerror = () => resolve(false);
+            document.head.appendChild(sc);
+            setTimeout(() => resolve(!!GT.TrackSceneryBuilder), 4000);
+        });
+    }
+
+    function lifeColorForPct(pct) {
+        if (pct > 68) return "#22c55e";
+        if (pct > 42) return "#facc15";
+        if (pct > 24) return "#f97316";
+        return "#ef4444";
+    }
+
+    function requestFullscreenSync() {
+        try {
+            const el = document.documentElement;
+            if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+                if (el.requestFullscreen) {
+                    const p = el.requestFullscreen({ navigationUI: "hide" });
+                    if (p && typeof p.catch === "function") p.catch(() => {});
+                } else if (el.webkitRequestFullscreen) {
+                    el.webkitRequestFullscreen();
+                }
+            }
+        } catch (e) {}
+        try {
+            if (screen.orientation && screen.orientation.lock) {
+                const p2 = screen.orientation.lock("landscape");
+                if (p2 && typeof p2.catch === "function") p2.catch(() => {});
+            }
+        } catch (e) {}
+    }
+
+    function installVibrationGuard(state) {
+        if (!navigator || typeof navigator.vibrate !== "function") return;
+        if (navigator.__gtVibrateWrapped) return;
+        const origVibrate = navigator.vibrate.bind(navigator);
+        navigator.__gtVibrateWrapped = true;
+        navigator.vibrate = function (pattern) {
+            const st = state && typeof state.get === "function" ? state.get("settings") : null;
+            if (st && st.vibration === false) return false;
+            try { return origVibrate(pattern); } catch (e) { return false; }
+        };
+    }
+
+    function stopVibrationNow() {
+        try {
+            if (navigator && typeof navigator.vibrate === "function") navigator.vibrate(0);
+        } catch (e) {}
+    }
+
+    function injectMotorsportButtonTheme() {
+        if (document.getElementById("gtMotorsportBtnTheme")) return;
+        const style = document.createElement("style");
+        style.id = "gtMotorsportBtnTheme";
+        style.textContent = `
+            #driveHud .hud-btn {
+                background: linear-gradient(180deg, rgba(22, 30, 46, 0.84) 0%, rgba(10, 15, 26, 0.90) 100%) !important;
+                border: 1px solid rgba(255, 255, 255, 0.22) !important;
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 18px rgba(0, 0, 0, 0.42) !important;
+                backdrop-filter: blur(8px);
+                -webkit-backdrop-filter: blur(8px);
+                letter-spacing: 0.7px;
+                transition: transform 0.08s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+            }
+            #driveHud .hud-btn:active {
+                transform: scale(0.95);
+                border-color: rgba(255, 255, 255, 0.44) !important;
+            }
+
+            #driveHud .steer-joystick {
+                width: clamp(256px, 34vw, 318px) !important;
+                background: linear-gradient(180deg, rgba(16, 22, 36, 0.72) 0%, rgba(8, 12, 22, 0.86) 100%) !important;
+                border: 1.5px solid rgba(255, 255, 255, 0.22) !important;
+                box-shadow:
+                    inset 0 2px 10px rgba(0, 0, 0, 0.58),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+                    0 8px 24px rgba(0, 0, 0, 0.48) !important;
+                backdrop-filter: blur(8px);
+                -webkit-backdrop-filter: blur(8px);
+                transition: border-color 0.10s ease, box-shadow 0.10s ease;
+            }
+            #driveHud .steer-joystick.activo {
+                border-color: rgba(255, 255, 255, 0.42) !important;
+                box-shadow:
+                    inset 0 2px 12px rgba(0, 0, 0, 0.65),
+                    0 0 18px rgba(56, 189, 248, 0.22),
+                    0 8px 24px rgba(0, 0, 0, 0.52) !important;
+            }
+            #driveHud .steer-joystick.kerb-hit {
+                border-color: rgba(251, 113, 133, 0.72) !important;
+                box-shadow:
+                    inset 0 2px 12px rgba(0, 0, 0, 0.65),
+                    0 0 20px rgba(244, 63, 94, 0.36),
+                    0 8px 24px rgba(0, 0, 0, 0.52) !important;
+            }
+            #driveHud .steer-center-mark {
+                background: linear-gradient(180deg, rgba(255,255,255,0.05) 0%, rgba(255,255,255,0.48) 50%, rgba(255,255,255,0.05) 100%) !important;
+                width: 2px !important;
+            }
+            #driveHud .steer-knob {
+                background: radial-gradient(circle at 35% 28%, rgba(44, 54, 72, 0.96) 0%, rgba(15, 20, 32, 0.98) 72%, rgba(8, 11, 18, 1) 100%) !important;
+                border: 2px solid rgba(255, 255, 255, 0.42) !important;
+                box-shadow:
+                    inset 0 1px 2px rgba(255, 255, 255, 0.30),
+                    0 6px 16px rgba(0, 0, 0, 0.62) !important;
+            }
+            #driveHud .steer-joystick.activo .steer-knob {
+                border-color: rgba(255, 255, 255, 0.78) !important;
+                box-shadow:
+                    inset 0 1px 3px rgba(255, 255, 255, 0.36),
+                    0 0 14px rgba(225, 29, 72, 0.34),
+                    0 6px 18px rgba(0, 0, 0, 0.66) !important;
+            }
+            #driveHud .steer-wheel-svg {
+                will-change: transform;
+            }
+
+            #driveHud .btn-reverse {
+                position: relative;
+                width: 44px;
+                height: 44px;
+                padding-top: 5px;
+                border-radius: 11px;
+                border: 1.5px solid rgba(255, 255, 255, 0.24);
+                background: linear-gradient(180deg, rgba(26, 34, 52, 0.86) 0%, rgba(11, 16, 28, 0.94) 100%);
+                color: #e2e8f0;
+                font-family: ui-monospace, SFMono-Regular, monospace;
+                font-size: 16px;
+                font-weight: 900;
+                letter-spacing: 0.4px;
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+                    0 6px 16px rgba(0, 0, 0, 0.48);
+                backdrop-filter: blur(8px);
+                -webkit-backdrop-filter: blur(8px);
+                align-self: flex-end;
+                margin-bottom: 2px;
+            }
+            #driveHud .btn-reverse::before {
+                content: "";
+                position: absolute;
+                top: 6px;
+                left: 50%;
+                transform: translateX(-50%);
+                width: 14px;
+                height: 3px;
+                border-radius: 99px;
+                background: rgba(148, 163, 184, 0.42);
+                transition: background 0.14s ease, box-shadow 0.14s ease;
+            }
+            #driveHud .btn-reverse.active {
+                background: linear-gradient(180deg, rgba(225, 29, 72, 0.94) 0%, rgba(159, 18, 57, 0.96) 100%);
+                border-color: rgba(254, 205, 211, 0.85);
+                color: #ffffff;
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+                    0 0 18px rgba(244, 63, 94, 0.72),
+                    0 6px 16px rgba(0, 0, 0, 0.50);
+            }
+            #driveHud .btn-reverse.active::before {
+                background: #ffffff;
+                box-shadow: 0 0 8px #ffffff, 0 0 12px #fda4af;
+            }
+            @keyframes gtRevDeny {
+                0%, 100% { transform: translateX(0); }
+                25% { transform: translateX(-4px); }
+                75% { transform: translateX(4px); }
+            }
+            #driveHud .btn-reverse.deny {
+                animation: gtRevDeny 0.22s ease;
+                border-color: rgba(250, 204, 21, 0.88);
+            }
+
+            #driveHud .pedal-slider {
+                background: linear-gradient(180deg, rgba(14, 20, 34, 0.76) 0%, rgba(7, 11, 20, 0.88) 100%) !important;
+                box-shadow:
+                    inset 0 2px 10px rgba(0, 0, 0, 0.55),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+                    0 8px 20px rgba(0, 0, 0, 0.46) !important;
+                backdrop-filter: blur(8px);
+                -webkit-backdrop-filter: blur(8px);
+                transition: border-color 0.10s ease, box-shadow 0.10s ease, transform 0.08s ease;
+            }
+            #driveHud .pedal-brake {
+                border: 1.5px solid rgba(248, 113, 113, 0.52) !important;
+            }
+            #driveHud .pedal-brake.activo {
+                border-color: rgba(252, 165, 165, 0.95) !important;
+                box-shadow:
+                    inset 0 2px 10px rgba(0, 0, 0, 0.45),
+                    0 0 20px rgba(239, 68, 68, 0.42),
+                    0 8px 20px rgba(0, 0, 0, 0.52) !important;
+            }
+            #driveHud .pedal-gas {
+                border: 1.5px solid rgba(52, 211, 153, 0.52) !important;
+            }
+            #driveHud .pedal-gas.activo {
+                border-color: rgba(110, 231, 183, 0.95) !important;
+                box-shadow:
+                    inset 0 2px 10px rgba(0, 0, 0, 0.45),
+                    0 0 20px rgba(16, 185, 129, 0.42),
+                    0 8px 20px rgba(0, 0, 0, 0.52) !important;
+            }
+            #driveHud .btn-shift {
+                background: linear-gradient(180deg, rgba(26, 34, 52, 0.88) 0%, rgba(11, 16, 28, 0.94) 100%) !important;
+                border: 1.5px solid rgba(255, 255, 255, 0.28) !important;
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 12px rgba(0, 0, 0, 0.45) !important;
+                backdrop-filter: blur(6px);
+                -webkit-backdrop-filter: blur(6px);
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    async function waitForSceneGpuReady(scene, frames = 3) {
+        if (!scene) return;
+        await new Promise((resolve) => {
+            let done = false;
+            const finish = () => { if (!done) { done = true; resolve(); } };
+            try {
+                scene.executeWhenReady(finish);
+            } catch (e) {
+                finish();
+            }
+            setTimeout(finish, 4500);
+        });
+        for (let i = 0; i < frames; i++) {
+            await new Promise((r) => requestAnimationFrame(r));
+        }
+    }
+
+    async function bootstrap() {
+        injectMotorsportButtonTheme();
+
+        const canvas             = document.getElementById("renderCanvas");
+        const bootOverlay        = document.getElementById("bootOverlay");
+        const bootBarFill        = document.getElementById("bootBarFill");
+        const bootStatus         = document.getElementById("bootStatus");
+        const bootPct            = document.getElementById("bootPct");
+        const bootTapPrompt      = document.getElementById("bootTapPrompt");
+        const trackSelectOverlay = document.getElementById("trackSelectOverlay");
+        const btnBackToGarage    = document.getElementById("btnBackToGarage");
+        const btnStartTrack      = document.getElementById("btnStartTrack");
+        const driveHud           = document.getElementById("driveHud");
+        const btnReverse         = document.getElementById("btnReverse");
+        const steerJoyEl         = document.getElementById("steerJoystick");
+        const steerWheelSvg      = document.querySelector("#steerKnob .steer-wheel-svg");
+
+        let hideLoadingTimer = null;
+
+        const showLoading = (pct, msg, showTap = false) => {
+            const safePct = Math.max(4, Math.min(100, Math.round(pct)));
+            if (hideLoadingTimer) {
+                clearTimeout(hideLoadingTimer);
+                hideLoadingTimer = null;
+            }
+            if (bootOverlay) {
+                bootOverlay.classList.remove("hidden", "fade-out");
+                bootOverlay.style.display = "flex";
+                bootOverlay.style.opacity = "1";
+                bootOverlay.style.zIndex = "9999";
+                bootOverlay.style.pointerEvents = "auto";
+                bootOverlay.style.background = "linear-gradient(160deg, #0b2c6b 0%, #071d49 55%, #041230 100%)";
+            }
+            if (bootBarFill)   bootBarFill.style.width = safePct + "%";
+            if (bootPct)       bootPct.textContent = safePct + "%";
+            if (bootStatus)    bootStatus.textContent = sanitizeBrandText(msg);
+            if (bootTapPrompt) bootTapPrompt.classList.toggle("hidden", !showTap);
+        };
+
+        const hideLoading = () => {
+            if (!bootOverlay) return;
+            if (hideLoadingTimer) {
+                clearTimeout(hideLoadingTimer);
+                hideLoadingTimer = null;
+            }
+            bootOverlay.classList.add("fade-out");
+            bootOverlay.style.opacity = "0";
+            bootOverlay.style.pointerEvents = "none";
+            hideLoadingTimer = setTimeout(() => {
+                hideLoadingTimer = null;
+                if (bootOverlay.classList.contains("fade-out")) {
+                    bootOverlay.classList.add("hidden");
+                    bootOverlay.style.display = "none";
+                }
+            }, 280);
+        };
+
+        const required = [
+            "EventBus", "StateStore", "GraphicsManager", "RapierWorld",
+            "SurfacePhysics", "TireModel", "VehiclePhysics", "VehicleRegistry", "VehicleManager",
+            "RacingLineOptimizer", "TrackRegistry", "TrackManager",
+            "AudioEngine", "TouchControls", "CameraManager", "VehicleShowroom", "SimEngine"
+        ];
+        for (const cls of required) {
+            if (!GT[cls]) {
+                window.__gtBootError(`Módulo faltante: GT.${cls}`);
+                return;
+            }
+        }
+
+        try {
+            showLoading(8, "Iniciando motor gráfico...");
+            const sim = new GT.SimEngine(canvas);
+            window.GTsim = sim;
+
+            installVibrationGuard(sim.state);
+
+            await sim.boot((pct, msg) => showLoading(Math.round(10 + pct * 0.74), msg));
+
+            showLoading(90, "Verificando catálogo de vehículos y circuito...");
+            const vehicleRegistry = new GT.VehicleRegistry();
+            const trackRegistry   = new GT.TrackRegistry();
+            const trackSpec       = trackRegistry.get("monza_gp") || trackRegistry.list()[0];
+
+            // Limpia cualquier mención heredada a circuitos reales en el selector de pista
+            sanitizeTrackSelectBranding(trackSelectOverlay, trackSpec);
+
+            // Precarga silenciosa del constructor de entorno del circuito en paralelo
+            ensureTrackSceneryScript();
+
+            let initVid = sim.state.get("selectedVehicleId");
+            if (!ALLOWED_VEHICLES.has(initVid) || !vehicleRegistry.get(initVid)) {
+                initVid = "ferrari_f40";
+                sim.state.set("selectedVehicleId", initVid, true);
+                sim.state.set("selectedPaintId", "rosso_corsa", true);
+            }
+
+            const touchCtrl = sim.registerModule(new GT.TouchControls());
+            const trackMgr  = sim.registerModule(new GT.TrackManager());
+            const vehMgr    = sim.registerModule(new GT.VehicleManager());
+            const audio     = sim.registerModule(new GT.AudioEngine());
+            const camMgr    = sim.registerModule(new GT.CameraManager());
+
+            let trackLoaded        = false;
+            let vehicle            = null;
+            let activeVehId        = null;
+            let cockpit2D          = null;
+            let isPaused           = false;
+            let isLoadingRace      = false;
+            let raceLoopFn         = null;
+            let lastRaceTs         = 0;
+            let hudIntervalId      = null;
+            let lastBrakeAlert     = null;
+
+            let recentLaps         = [];
+            let bestSessionLap     = null;
+            let lastSeenLapSec     = 0;
+
+            const lapTimeEl        = document.getElementById("lapTimeEl");
+            const lastLapEls       = [0, 1, 2].map((i) => document.getElementById("lastLap" + i));
+            const bestLapEl        = document.getElementById("bestLapEl");
+            const hudSpeedBox      = document.getElementById("hudSpeedBox");
+            const hudPitStatusBox  = document.getElementById("hudPitStatusBox");
+            const hudFuelRow       = document.getElementById("hudFuelRow");
+            const fuelLitersEl     = document.getElementById("fuelLitersEl");
+            const fuelLapsEl       = document.getElementById("fuelLapsEl");
+            const fuelBarFill      = document.getElementById("fuelBarFill");
+            const tireCompBadge    = document.getElementById("tireCompBadge");
+            const tireLifeEls      = [0, 1, 2, 3].map((i) => document.getElementById("tireLife" + i));
+
+            const gearEl           = document.getElementById("gearEl");
+            const kmhEl            = document.getElementById("kmhEl");
+            const rpmBarEl         = document.getElementById("rpmBarEl");
+            const rpmLedsWrap      = document.getElementById("rpmLeds");
+            const rpmLedNodes      = rpmLedsWrap ? Array.from(rpmLedsWrap.querySelectorAll("span")) : [];
+            const indAbs           = document.getElementById("indAbs");
+            const indTcs           = document.getElementById("indTcs");
+            const indEsc           = document.getElementById("indEsc");
+            const brakeAlertEl     = document.getElementById("brakeAlertEl");
+            const brakeAlertText   = document.getElementById("brakeAlertText");
+            const brakeAlertGear   = document.getElementById("brakeAlertGear");
+
+            const pitBannerEl      = document.getElementById("pitBannerEl");
+            const pitBannerMain    = document.getElementById("pitBannerMain");
+            const pitBannerSub     = document.getElementById("pitBannerSub");
+
+            const pitServiceCard    = document.getElementById("pitServiceCard");
+            const pitServicePhaseEl = document.getElementById("pitServicePhaseEl");
+            const pitServiceTimeEl  = document.getElementById("pitServiceTimeEl");
+            const pitServiceFillEl  = document.getElementById("pitServiceFillEl");
+            const pitServiceFuelEl  = document.getElementById("pitServiceFuelEl");
+            const pitWheelDots      = [0, 1, 2, 3].map((i) => document.getElementById("pitWheelDot" + i));
+
+            const pitStopModal        = document.getElementById("pitStopModal");
+            const pitModalFuelInfo    = document.getElementById("pitModalFuelInfo");
+            const pitModalWearSummary = document.getElementById("pitModalWearSummary");
+            const pitModalMassInfo    = document.getElementById("pitModalMassInfo");
+            const pitModalEstTime     = document.getElementById("pitModalEstTime");
+            const btnPitCompKeep      = document.getElementById("btnPitCompKeep");
+            const btnPitCompSoft      = document.getElementById("btnPitCompSoft");
+            const btnPitCompMed       = document.getElementById("btnPitCompMed");
+            const btnPitCompHard      = document.getElementById("btnPitCompHard");
+            const btnPitFuel0         = document.getElementById("btnPitFuel0");
+            const btnPitFuel25        = document.getElementById("btnPitFuel25");
+            const btnPitFuel50        = document.getElementById("btnPitFuel50");
+            const btnPitFuelFull      = document.getElementById("btnPitFuelFull");
+            const btnPitCancel        = document.getElementById("btnPitCancel");
+            const btnPitConfirm       = document.getElementById("btnPitConfirm");
+
+            const minimapBox       = document.getElementById("minimapBox");
+            const minimapCvs       = document.getElementById("minimapCanvas");
+            const mctx             = minimapCvs ? minimapCvs.getContext("2d") : null;
+            const surfPanel        = document.getElementById("surfTelemPanel");
+            const stSummaryEl      = document.getElementById("stSummaryEl");
+            const tsWheels         = [0, 1, 2, 3].map((i) => ({
+                surf:    document.getElementById("tsSurf" + i),
+                grip:    document.getElementById("tsGrip" + i),
+                loss:    document.getElementById("tsLoss" + i),
+                spd:     document.getElementById("tsSpd" + i),
+                susp:    document.getElementById("tsSusp" + i),
+                force:   document.getElementById("tsForce" + i),
+                lossBar: document.getElementById("tsLossBar" + i)
+            }));
+
+            let minimapStaticCvs = null;
+            let mmTransform = { valid: false, minX: 0, minZ: 0, sc: 1, ox: 0, oz: 0, h: 84 };
+
+            function bakeStaticMinimap() {
+                if (!minimapCvs || !trackMgr.samples || trackMgr.samples.length < 4) {
+                    mmTransform.valid = false;
+                    return;
+                }
+                const w = minimapCvs.width || 84;
+                const h = minimapCvs.height || 84;
+                if (!minimapStaticCvs) minimapStaticCvs = document.createElement("canvas");
+                minimapStaticCvs.width = w;
+                minimapStaticCvs.height = h;
+
+                const sctx = minimapStaticCvs.getContext("2d");
+                sctx.clearRect(0, 0, w, h);
+
+                const b = trackMgr.bounds;
+                const spanX = Math.max(10, b.maxX - b.minX);
+                const spanZ = Math.max(10, b.maxZ - b.minZ);
+                const pad = 10;
+                const sc = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanZ);
+                const ox = (w - spanX * sc) * 0.5;
+                const oz = (h - spanZ * sc) * 0.5;
+                const toX = (x) => ox + (x - b.minX) * sc;
+                const toY = (z) => h - (oz + (z - b.minZ) * sc);
+
+                sctx.lineJoin = "round";
+                sctx.lineCap = "round";
+                sctx.beginPath();
+                const step = Math.max(1, Math.floor(trackMgr.samples.length / 110));
+                for (let i = 0; i < trackMgr.samples.length; i += step) {
+                    const p = trackMgr.samples[i].pos;
+                    if (i === 0) sctx.moveTo(toX(p.x), toY(p.z));
+                    else sctx.lineTo(toX(p.x), toY(p.z));
+                }
+                sctx.closePath();
+                sctx.strokeStyle = "rgba(4, 10, 22, 0.72)";
+                sctx.lineWidth = 4.8;
+                sctx.stroke();
+                sctx.strokeStyle = "rgba(241, 245, 249, 0.88)";
+                sctx.lineWidth = 2.2;
+                sctx.stroke();
+
+                const s0 = trackMgr.samples[0].pos;
+                sctx.fillStyle = "#22e58b";
+                sctx.beginPath();
+                sctx.arc(toX(s0.x), toY(s0.z), 2.7, 0, Math.PI * 2);
+                sctx.fill();
+
+                if (trackMgr.pitConfig && trackMgr.pitConfig.enabled && trackMgr.pitConfig.boxPos) {
+                    const bp = trackMgr.pitConfig.boxPos;
+                    sctx.fillStyle = "#facc15";
+                    sctx.fillRect(toX(bp.x) - 2.4, toY(bp.z) - 2.4, 4.8, 4.8);
+                }
+
+                mmTransform.valid = true;
+                mmTransform.minX = b.minX;
+                mmTransform.minZ = b.minZ;
+                mmTransform.sc = sc;
+                mmTransform.ox = ox;
+                mmTransform.oz = oz;
+                mmTransform.h = h;
+            }
+
+            function drawMinimap(carX, carZ, headingRad) {
+                if (!mctx || !minimapCvs) return;
+                if (!mmTransform.valid) bakeStaticMinimap();
+                if (!mmTransform.valid || !minimapStaticCvs) return;
+
+                const w = minimapCvs.width;
+                const h = minimapCvs.height;
+                mctx.clearRect(0, 0, w, h);
+                mctx.drawImage(minimapStaticCvs, 0, 0);
+
+                const px = mmTransform.ox + (carX - mmTransform.minX) * mmTransform.sc;
+                const py = mmTransform.h - (mmTransform.oz + (carZ - mmTransform.minZ) * mmTransform.sc);
+                const ang = Math.atan2(-Math.cos(headingRad || 0), Math.sin(headingRad || 0));
+
+                mctx.fillStyle = "rgba(225, 29, 72, 0.34)";
+                mctx.beginPath();
+                mctx.arc(px, py, 7.4, 0, Math.PI * 2);
+                mctx.fill();
+
+                mctx.save();
+                mctx.translate(px, py);
+                mctx.rotate(ang);
+                mctx.fillStyle = "#ff1e42";
+                mctx.strokeStyle = "#ffffff";
+                mctx.lineWidth = 1.4;
+                mctx.beginPath();
+                mctx.moveTo(6.6, 0);
+                mctx.lineTo(-4.2, -4.0);
+                mctx.lineTo(-2.1, 0);
+                mctx.lineTo(-4.2, 4.0);
+                mctx.closePath();
+                mctx.fill();
+                mctx.stroke();
+                mctx.restore();
+            }
+
+            let pitSelComp = "medium";
+            let pitSelFuel = 1.0;
+            let pitActionLocked = false;
+            let pitModalSuspendedByPause = false;
+
+            let _lastRpmLedCount = -1;
+            let _lastShiftFlash  = false;
+            let _lastAlertSig    = "";
+            let _lastPitBanSig   = "";
+
+            function silencePitAudio() {
+                if (audio && typeof audio.setFuelFlowActive === "function") {
+                    audio.setFuelFlowActive(false);
+                }
+            }
+
+            function closePitUi() {
+                pitActionLocked = false;
+                pitModalSuspendedByPause = false;
+                silencePitAudio();
+                if (pitStopModal)   pitStopModal.classList.add("hidden");
+                if (pitServiceCard) pitServiceCard.classList.add("hidden");
+                if (pitBannerEl) {
+                    pitBannerEl.classList.add("hidden");
+                    pitBannerEl.classList.remove("limiter", "box-stop", "fuel-warn");
+                    _lastPitBanSig = "off";
+                }
+            }
+
+            // Fórmula idéntica a `VehiclePhysics.js` v5.5 (umbral 0.1 L, tiresDur 3.30 s, fuelDur min 1.35 s, jackDown 0.45 s)
+            function computePitPlanPreview() {
+                if (!vehicle) return { changeTires: false, doFuel: false, fuelAddL: 0, targetL: 0, totalSec: 0, targetMassKg: 0, addKg: 0, tankAlreadyFull: false };
+                const cap = vehicle.fuelCapacityL || 120;
+                const cur = vehicle.fuelL || 0;
+                const maxAdd = Math.max(0, cap - cur);
+                const changeTires = pitSelComp !== "keep";
+                let fuelAddL = 0;
+                if (pitSelFuel >= 0.99) fuelAddL = maxAdd;
+                else if (pitSelFuel > 0) fuelAddL = Math.min(maxAdd, cap * pitSelFuel);
+
+                const doFuel = fuelAddL >= 0.1;
+                const tankAlreadyFull = pitSelFuel > 0 && !doFuel;
+
+                const dens = vehicle.fuelDensityKgPerL || 0.745;
+                const baseDryMass = Math.max(700, vehicle.spec.chassis.massKg - cap * 0.35);
+                const targetL = Math.min(cap, cur + (doFuel ? fuelAddL : 0));
+                const targetMassKg = Math.round(baseDryMass + targetL * dens);
+                const addKg = Math.round((doFuel ? fuelAddL : 0) * dens);
+
+                if (!changeTires && !doFuel) {
+                    return {
+                        changeTires: false,
+                        doFuel: false,
+                        fuelAddL: 0,
+                        targetL: cur,
+                        totalSec: 0,
+                        targetMassKg: Math.round(baseDryMass + cur * dens),
+                        addKg: 0,
+                        tankAlreadyFull
+                    };
+                }
+                const jackUp   = changeTires ? 0.38 : 0.0;
+                const tiresDur = changeTires ? 3.30 : 0.0;
+                const fuelDur  = doFuel ? Math.max(1.35, 0.65 + fuelAddL / 12.0) : 0.0;
+                const jackDown = (changeTires || doFuel) ? 0.45 : 0.25;
+                const totalSec = Math.max(1.4, jackUp + tiresDur + fuelDur + jackDown);
+                return { changeTires, doFuel, fuelAddL: doFuel ? fuelAddL : 0, targetL, totalSec, targetMassKg, addKg, tankAlreadyFull };
+            }
+
+            function syncPitModalUi() {
+                if (!vehicle) return;
+                const cap = vehicle.fuelCapacityL || 120;
+                const cur = vehicle.fuelL || 0;
+                if (pitModalFuelInfo) {
+                    pitModalFuelInfo.textContent = `${cur.toFixed(1)} / ${Math.round(cap)} L`;
+                }
+                if (pitModalWearSummary && vehicle.wheelState && vehicle.wheelState.length === 4) {
+                    const ws = vehicle.wheelState;
+                    pitModalWearSummary.textContent =
+                        `FL ${ws[0].lifePct}% • FR ${ws[1].lifePct}% • RL ${ws[2].lifePct}% • RR ${ws[3].lifePct}%`;
+                }
+
+                if (btnPitCompKeep) btnPitCompKeep.className = "pit-choice-btn" + (pitSelComp === "keep"   ? " sel" : "");
+                if (btnPitCompSoft) btnPitCompSoft.className = "pit-choice-btn" + (pitSelComp === "soft"   ? " sel-soft" : "");
+                if (btnPitCompMed)  btnPitCompMed.className  = "pit-choice-btn" + (pitSelComp === "medium" ? " sel-med" : "");
+                if (btnPitCompHard) btnPitCompHard.className = "pit-choice-btn" + (pitSelComp === "hard"   ? " sel-hard" : "");
+
+                if (btnPitFuel0)    btnPitFuel0.className    = "pit-choice-btn" + (pitSelFuel === 0    ? " sel" : "");
+                if (btnPitFuel25)   btnPitFuel25.className   = "pit-choice-btn" + (pitSelFuel === 0.25 ? " sel" : "");
+                if (btnPitFuel50)   btnPitFuel50.className   = "pit-choice-btn" + (pitSelFuel === 0.50 ? " sel" : "");
+                if (btnPitFuelFull) btnPitFuelFull.className = "pit-choice-btn" + (pitSelFuel === 1.0  ? " sel" : "");
+
+                if (trackMgr && trackMgr.pitProps && typeof trackMgr.pitProps.setPreviewCompound === "function") {
+                    const previewComp = (pitSelComp === "keep")
+                        ? (vehicle.tireCompoundId || "medium")
+                        : pitSelComp;
+                    trackMgr.pitProps.setPreviewCompound(previewComp);
+                }
+
+                const prev = computePitPlanPreview();
+                if (pitModalMassInfo) {
+                    pitModalMassInfo.textContent = prev.addKg > 0
+                        ? `PESO: ${prev.targetMassKg} kg (+${prev.addKg} kg)`
+                        : `PESO: ${prev.targetMassKg} kg`;
+                }
+                if (pitModalEstTime) {
+                    if (prev.totalSec <= 0.01) {
+                        pitModalEstTime.textContent = prev.tankAlreadyFull
+                            ? "TANQUE LLENO (SALIR EN AUTO)"
+                            : "SIN CAMBIOS (SALIR EN AUTO)";
+                        pitModalEstTime.style.color = "#facc15";
+                    } else {
+                        let addTxt = "";
+                        if (prev.doFuel) {
+                            const litTxt = prev.fuelAddL < 1.0 ? prev.fuelAddL.toFixed(1) : String(Math.round(prev.fuelAddL));
+                            addTxt = ` • +${litTxt}L`;
+                        } else if (prev.tankAlreadyFull) {
+                            addTxt = " • TANQUE LLENO";
+                        }
+                        pitModalEstTime.textContent = `${prev.totalSec.toFixed(1)} s${addTxt}`;
+                        pitModalEstTime.style.color = "#4ade80";
+                    }
+                }
+            }
+
+            function openPitStopModal() {
+                if (!vehicle || isPaused || sim.state.get("mode") !== "RACE") return;
+                pitActionLocked = false;
+                pitModalSuspendedByPause = false;
+                if (hudMenuModal) hudMenuModal.classList.add("hidden");
+                if (pitBannerEl) {
+                    pitBannerEl.classList.add("hidden");
+                    pitBannerEl.classList.remove("limiter", "box-stop", "fuel-warn");
+                    _lastPitBanSig = "off";
+                }
+                if (touchCtrl && typeof touchCtrl.reset === "function") touchCtrl.reset();
+                hideBrakeAlertNow();
+
+                let minLife = 100;
+                if (vehicle.wheelState) {
+                    for (let i = 0; i < vehicle.wheelState.length; i++) {
+                        if (vehicle.wheelState[i].lifePct < minLife) minLife = vehicle.wheelState[i].lifePct;
+                    }
+                }
+                const cap = Math.max(1, vehicle.fuelCapacityL || 120);
+                const cur = vehicle.fuelL || 0;
+                const missingFuelL = Math.max(0, cap - cur);
+                pitSelComp = minLife < 92 ? (vehicle.tireCompoundId || "medium") : "keep";
+                pitSelFuel = missingFuelL >= 0.1 ? 1.0 : 0;
+                if (pitSelComp === "keep" && pitSelFuel === 0) {
+                    pitSelComp = vehicle.tireCompoundId || "medium";
+                }
+
+                syncPitModalUi();
+                if (pitStopModal) pitStopModal.classList.remove("hidden");
+            }
+
+            if (btnPitCompKeep) btnPitCompKeep.addEventListener("click", () => { audio.playUiClick(); pitSelComp = "keep";   syncPitModalUi(); });
+            if (btnPitCompSoft) btnPitCompSoft.addEventListener("click", () => { audio.playUiClick(); pitSelComp = "soft";   syncPitModalUi(); });
+            if (btnPitCompMed)  btnPitCompMed.addEventListener("click",  () => { audio.playUiClick(); pitSelComp = "medium"; syncPitModalUi(); });
+            if (btnPitCompHard) btnPitCompHard.addEventListener("click", () => { audio.playUiClick(); pitSelComp = "hard";   syncPitModalUi(); });
+
+            if (btnPitFuel0)    btnPitFuel0.addEventListener("click",    () => { audio.playUiClick(); pitSelFuel = 0;    syncPitModalUi(); });
+            if (btnPitFuel25)   btnPitFuel25.addEventListener("click",   () => { audio.playUiClick(); pitSelFuel = 0.25; syncPitModalUi(); });
+            if (btnPitFuel50)   btnPitFuel50.addEventListener("click",   () => { audio.playUiClick(); pitSelFuel = 0.50; syncPitModalUi(); });
+            if (btnPitFuelFull) btnPitFuelFull.addEventListener("click", () => { audio.playUiClick(); pitSelFuel = 1.0;  syncPitModalUi(); });
+
+            if (btnPitCancel) {
+                btnPitCancel.addEventListener("click", () => {
+                    if (pitActionLocked) return;
+                    pitActionLocked = true;
+                    audio.playUiClick();
+                    if (pitStopModal) pitStopModal.classList.add("hidden");
+                    if (vehicle) vehicle.cancelPitService();
+                });
+            }
+            if (btnPitConfirm) {
+                btnPitConfirm.addEventListener("click", () => {
+                    if (pitActionLocked || !vehicle) return;
+                    pitActionLocked = true;
+                    audio.playUiClick();
+                    const prev = computePitPlanPreview();
+                    if (pitStopModal) pitStopModal.classList.add("hidden");
+                    if (prev.totalSec <= 0.01) {
+                        vehicle.cancelPitService();
+                        return;
+                    }
+                    vehicle.startPitService({
+                        changeTires: prev.changeTires,
+                        compoundId: pitSelComp === "keep" ? vehicle.tireCompoundId : pitSelComp,
+                        fuelAddL: prev.fuelAddL
+                    });
+                });
+            }
+
+            sim.bus.on("pit:autopilotEntered", () => {
+                if (touchCtrl && typeof touchCtrl.reset === "function") touchCtrl.reset();
+                hideBrakeAlertNow();
+                audio.playUiClick();
+                if (navigator && typeof navigator.vibrate === "function") navigator.vibrate(16);
+            });
+
+            sim.bus.on("pit:autopilotExited", () => {
+                if (typeof audio.playPitReleaseBeep === "function") audio.playPitReleaseBeep();
+                else audio.playUiClick();
+                if (navigator && typeof navigator.vibrate === "function") navigator.vibrate(18);
+            });
+
+            sim.bus.on("pit:boxEntered", () => openPitStopModal());
+
+            sim.bus.on("pit:serviceStarted", (ev) => {
+                pitModalSuspendedByPause = false;
+                if (pitStopModal) pitStopModal.classList.add("hidden");
+                if (pitBannerEl) {
+                    pitBannerEl.classList.add("hidden");
+                    pitBannerEl.classList.remove("limiter", "box-stop", "fuel-warn");
+                    _lastPitBanSig = "off";
+                }
+                for (let i = 0; i < 4; i++) {
+                    if (pitWheelDots[i]) pitWheelDots[i].classList.toggle("done", !(ev && ev.changeTires));
+                }
+                if (pitServiceFillEl) pitServiceFillEl.style.width = "0%";
+                if (pitServiceCard) pitServiceCard.classList.remove("hidden");
+            });
+
+            sim.bus.on("pit:wheelGun", (ev) => {
+                const idx = ev && Number.isFinite(ev.wheelIndex) ? ev.wheelIndex : -1;
+                if (idx >= 0 && idx < 4 && pitWheelDots[idx]) pitWheelDots[idx].classList.add("done");
+                const st = sim.state.get("settings");
+                if ((!st || st.vibration !== false) && navigator && typeof navigator.vibrate === "function") {
+                    navigator.vibrate(18);
+                }
+            });
+
+            sim.bus.on("pit:serviceComplete", () => {
+                pitActionLocked = false;
+                if (pitServiceCard) pitServiceCard.classList.add("hidden");
+            });
+
+            sim.bus.on("pit:serviceCancelled", () => {
+                pitActionLocked = false;
+                pitModalSuspendedByPause = false;
+                if (pitStopModal) pitStopModal.classList.add("hidden");
+                if (pitServiceCard) pitServiceCard.classList.add("hidden");
+            });
+
+            function updateRpmLedsAndAssists(t) {
+                const rpmN = clamp(t.rpmNorm || 0, 0, 1);
+                if (rpmBarEl) rpmBarEl.style.width = Math.max(4, rpmN * 100).toFixed(1) + "%";
+                if (rpmLedNodes.length) {
+                    const nLeds = rpmLedNodes.length;
+                    const lit = rpmN > 0.16 ? clamp(Math.round(((rpmN - 0.14) / 0.84) * nLeds), 0, nLeds) : 0;
+                    const wantFlash = (t.gear >= 1) && (rpmN >= 0.93) && ((Math.floor(performance.now() / 85) % 2) === 0);
+
+                    if (lit !== _lastRpmLedCount) {
+                        _lastRpmLedCount = lit;
+                        for (let i = 0; i < nLeds; i++) {
+                            const sp = rpmLedNodes[i];
+                            sp.className = i < lit ? (i < 5 ? "on-g" : (i < 9 ? "on-y" : "on-r")) : "";
+                        }
+                    }
+                    if (wantFlash !== _lastShiftFlash && rpmLedsWrap) {
+                        _lastShiftFlash = wantFlash;
+                        rpmLedsWrap.classList.toggle("shift-flash", wantFlash);
+                    }
+                }
+                if (indAbs) indAbs.classList.toggle("lit-abs", !!t.absActive);
+                if (indTcs) indTcs.classList.toggle("lit-tcs", !!t.tcsActive);
+                if (indEsc) indEsc.classList.toggle("lit-esc", !!t.asmActive);
+            }
+
+            function updatePitStatusHud(t) {
+                if (!hudPitStatusBox || hudPitStatusBox.classList.contains("hidden")) return;
+
+                const fL = Math.max(0, Number.isFinite(t.fuelL) ? t.fuelL : 0);
+                const fPct = clamp(t.fuelPct !== undefined ? t.fuelPct : 100, 0, 100);
+                const rawLaps = (Number.isFinite(t.fuelLapsEst) && t.fuelLapsEst >= 0)
+                    ? t.fuelLapsEst
+                    : ((fL > 0.05 && Number.isFinite(t.fuelLPerLap) && t.fuelLPerLap > 0.05) ? (fL / t.fuelLPerLap) : 0);
+                const safeLaps = Math.max(0, Math.min(99, Math.round(rawLaps)));
+                const wm = getCurrentWearMult();
+
+                if (fuelLitersEl) fuelLitersEl.textContent = `NAFTA ${fL.toFixed(fL < 10 ? 1 : 0)}L`;
+                if (fuelLapsEl) {
+                    if (wm <= 0) fuelLapsEl.textContent = "∞";
+                    else if (fL <= 0.05) fuelLapsEl.textContent = "VACÍO";
+                    else fuelLapsEl.textContent = `${safeLaps} VTS`;
+                }
+                if (hudFuelRow) {
+                    hudFuelRow.classList.toggle("empty-fuel", !!t.fuelEmpty);
+                    hudFuelRow.classList.toggle("low-fuel", !t.fuelEmpty && fPct <= 18);
+                }
+                if (fuelBarFill) {
+                    fuelBarFill.style.width = fPct + "%";
+                    fuelBarFill.style.background = fPct <= 14
+                        ? "#ef4444"
+                        : (fPct <= 30 ? "#facc15" : "linear-gradient(90deg, #38bdf8 0%, #22c55e 100%)");
+                }
+                if (tireCompBadge) {
+                    const code = t.tireCompoundCode || "M";
+                    const col  = t.tireCompoundColor || "#facc15";
+                    if (tireCompBadge.textContent !== code) tireCompBadge.textContent = code;
+                    tireCompBadge.style.borderColor = col;
+                    tireCompBadge.style.color = col;
+                }
+                if (t.wheels) {
+                    for (let i = 0; i < 4; i++) {
+                        const el = tireLifeEls[i];
+                        if (!el || !t.wheels[i]) continue;
+                        const lp = clamp(t.wheels[i].lifePct !== undefined ? t.wheels[i].lifePct : 100, 0, 100);
+                        el.style.width = lp + "%";
+                        el.style.background = lifeColorForPct(lp);
+                    }
+                }
+            }
+
+            function updatePitBannerUi(t) {
+                if (!pitBannerEl) return;
+
+                const modalVisible = !!(pitStopModal && !pitStopModal.classList.contains("hidden"));
+
+                if (t.pitStopState === "SERVICING") {
+                    if (_lastPitBanSig !== "off") {
+                        _lastPitBanSig = "off";
+                        pitBannerEl.classList.add("hidden");
+                    }
+                    if (pitServiceCard && pitServiceCard.classList.contains("hidden")) {
+                        pitServiceCard.classList.remove("hidden");
+                    }
+                    if (pitServicePhaseEl) pitServicePhaseEl.textContent = t.pitServicePhase || "EN BOXES...";
+                    if (pitServiceTimeEl)  pitServiceTimeEl.textContent  = `${(t.pitServiceRemainSec || 0).toFixed(1)} s`;
+                    if (pitServiceFillEl)  pitServiceFillEl.style.width  = `${Math.round((t.pitServiceProgress || 0) * 100)}%`;
+                    if (pitServiceFuelEl)  pitServiceFuelEl.textContent  = `NAFTA: ${(t.fuelL || 0).toFixed(1)} L`;
+                    return;
+                }
+
+                if (pitServiceCard && !pitServiceCard.classList.contains("hidden")) {
+                    pitServiceCard.classList.add("hidden");
+                }
+
+                if (modalVisible) {
+                    if (_lastPitBanSig !== "off") {
+                        _lastPitBanSig = "off";
+                        pitBannerEl.classList.add("hidden");
+                        pitBannerEl.classList.remove("limiter", "box-stop", "fuel-warn");
+                    }
+                    return;
+                }
+
+                let mainTxt = "";
+                let subTxt  = "";
+                let cls     = "";
+
+                let minLife = 100;
+                if (t.wheels) {
+                    for (let i = 0; i < 4; i++) {
+                        if (t.wheels[i] && t.wheels[i].lifePct < minLife) minLife = t.wheels[i].lifePct;
+                    }
+                }
+
+                if (t.pitStopState === "AUTO_IN") {
+                    mainTxt = "PILOTO AUTO • BOXES";
+                    subTxt  = (t.distToPitBoxM > 1 && t.distToPitBoxM < 450)
+                        ? `BOX ${Math.round(t.distToPitBoxM)}m • 80 KM/H`
+                        : "ENTRANDO AL CAJÓN";
+                    cls = "limiter";
+                } else if (t.pitStopState === "READY") {
+                    mainTxt = "CAJÓN DE BOXES";
+                    subTxt  = "ELEGÍ ESTRATEGIA";
+                    cls     = "box-stop";
+                } else if (t.pitStopState === "AUTO_OUT") {
+                    mainTxt = "SALIDA AUTO • 80 KM/H";
+                    subTxt  = "HASTA LÍNEA EXIT";
+                    cls     = "box-stop";
+                } else if (t.pitStopState === "DONE" && t.inPitLane) {
+                    mainTxt = "CONTROL MANUAL";
+                    subTxt  = "PISTA LIBRE";
+                    cls     = "box-stop";
+                } else if (t.inPitLane && t.pitStopState !== "DONE") {
+                    mainTxt = t.pitLimiterActive ? "LIMITADOR 80 KM/H" : "ENTRADA BOXES";
+                    subTxt  = (t.distToPitBoxM > 0 && t.distToPitBoxM < 450) ? "LÍNEA PIT 80" : "SALIDA";
+                    cls = "limiter";
+                } else if (t.fuelEmpty) {
+                    mainTxt = "SIN COMBUSTIBLE";
+                    subTxt  = "ENTRA A BOXES";
+                    cls     = "fuel-warn";
+                } else if (t.fuelPct <= 14) {
+                    mainTxt = "NAFTA BAJA";
+                    subTxt  = `${(t.fuelL || 0).toFixed(1)} L`;
+                    cls     = "fuel-warn";
+                } else if (minLife <= 25) {
+                    mainTxt = "GOMAS AL LÍMITE";
+                    subTxt  = `${minLife}% • BOXES`;
+                    cls     = "fuel-warn";
+                }
+
+                if (!mainTxt) {
+                    if (_lastPitBanSig !== "off") {
+                        _lastPitBanSig = "off";
+                        pitBannerEl.classList.add("hidden");
+                        pitBannerEl.classList.remove("limiter", "box-stop", "fuel-warn");
+                    }
+                    return;
+                }
+
+                const sig = `${cls}|${mainTxt}|${subTxt}`;
+                if (sig === _lastPitBanSig) return;
+                _lastPitBanSig = sig;
+
+                pitBannerEl.classList.remove("hidden", "limiter", "box-stop", "fuel-warn");
+                if (cls) pitBannerEl.classList.add(cls);
+                if (pitBannerMain) pitBannerMain.textContent = mainTxt;
+                if (pitBannerSub)  pitBannerSub.textContent  = subTxt;
+            }
+
+            function hideBrakeAlertNow() {
+                if (!brakeAlertEl) return;
+                if (_lastAlertSig !== "off") {
+                    _lastAlertSig = "off";
+                    brakeAlertEl.classList.add("hidden");
+                    brakeAlertEl.classList.remove("brake", "danger");
+                }
+            }
+
+            function updateBrakeAlertUi(al, showAllowed) {
+                if (!brakeAlertEl) return;
+                if (!showAllowed || !al || !al.active) {
+                    hideBrakeAlertNow();
+                    return;
+                }
+                const lvl = al.level || "prepare";
+                const gearTxt = String(al.recGear || 1);
+                const sig = `${lvl}_${gearTxt}`;
+                if (sig === _lastAlertSig) return;
+                _lastAlertSig = sig;
+
+                brakeAlertEl.classList.remove("hidden", "brake", "danger");
+                if (lvl === "danger") {
+                    brakeAlertEl.classList.add("danger");
+                    if (brakeAlertText) brakeAlertText.textContent = "¡FRENAR!";
+                } else if (lvl === "brake") {
+                    brakeAlertEl.classList.add("brake");
+                    if (brakeAlertText) brakeAlertText.textContent = "FRENAR";
+                } else {
+                    if (brakeAlertText) brakeAlertText.textContent = "PREPARAR";
+                }
+                if (brakeAlertGear) brakeAlertGear.textContent = gearTxt;
+            }
+
+            function syncReverseButton(active) {
+                if (!btnReverse) return;
+                const on = !!active;
+                btnReverse.classList.toggle("active", on);
+                btnReverse.setAttribute("aria-pressed", on ? "true" : "false");
+            }
+            syncReverseButton(false);
+
+            sim.bus.on("vehicle:reverseChanged", (ev) => {
+                syncReverseButton(!!(ev && ev.active));
+                audio.playUiClick();
+                if (navigator && typeof navigator.vibrate === "function") navigator.vibrate(20);
+            });
+
+            sim.bus.on("input:toggleReverse", () => {
+                if (vehicle && vehicle.gear !== -1 && vehicle.vLong > 5.0 && btnReverse) {
+                    btnReverse.classList.remove("deny");
+                    void btnReverse.offsetWidth;
+                    btnReverse.classList.add("deny");
+                    setTimeout(() => btnReverse.classList.remove("deny"), 240);
+                }
+            });
+
+            let lastHapticMs = 0;
+            let hapticLockUntilMs = 0;
+            let wheelJitterDirty = false;
+            let joyKerbLit = false;
+
+            const clearWheelFeedback = () => {
+                if (wheelJitterDirty && steerWheelSvg) {
+                    steerWheelSvg.style.transform = "";
+                    wheelJitterDirty = false;
+                }
+                if (joyKerbLit && steerJoyEl) {
+                    steerJoyEl.classList.remove("kerb-hit");
+                    joyKerbLit = false;
+                }
+            };
+
+            sim.bus.on("vehicle:shift", () => {
+                const now = performance.now();
+                if (!isPaused && sim.state.get("mode") === "RACE" && !(vehicle && vehicle.pitAutopilotActive) && now >= hapticLockUntilMs && navigator && typeof navigator.vibrate === "function") {
+                    navigator.vibrate(15);
+                }
+            });
+
+            sim.bus.on("vehicle:kerbEntry", (ev) => {
+                if (!ev || isPaused || sim.state.get("mode") !== "RACE") return;
+                if (!navigator || typeof navigator.vibrate !== "function") return;
+                const st = sim.state.get("settings");
+                if (st && st.vibration === false) return;
+
+                const now = performance.now();
+                const speedMs = Math.max(3.5, ev.speedMs || 15.0);
+                const wb = ev.wheelbase || 2.45;
+                const delayMs = clamp(Math.round((wb / speedMs) * 1000), 28, 210);
+                const frontPulse = ev.isSausage ? 28 : 19;
+                const rearPulse  = ev.isSausage ? 24 : 16;
+
+                navigator.vibrate([frontPulse, delayMs, rearPulse]);
+                hapticLockUntilMs = now + frontPulse + delayMs + rearPulse + 22;
+                lastHapticMs = hapticLockUntilMs;
+            });
+
+            sim.registerModule({
+                name: "HapticAndTactileFeedback",
+                update() {
+                    if (!trackLoaded || !vehicle || isPaused || sim.state.get("mode") !== "RACE" || vehicle.pitStopState === "SERVICING" || vehicle.pitAutopilotActive) {
+                        clearWheelFeedback();
+                        return;
+                    }
+
+                    const now = performance.now();
+                    const absMs = Math.abs(vehicle.speedMs || 0);
+
+                    if (vehicle.onKerb && absMs > 2.2) {
+                        const kInt = clamp(vehicle.kerbIntensity || 0.65, 0.25, 1.25);
+                        const kick = clamp(vehicle.kerbSteerKick || 0, -1, 1);
+                        const jx = (kick * 2.4 * kInt).toFixed(2);
+                        const jy = (Math.sin(now * 0.085) * 1.15 * kInt).toFixed(2);
+                        const jDeg = (kick * 3.6 * kInt).toFixed(2);
+                        if (steerWheelSvg) {
+                            steerWheelSvg.style.transform = `translate3d(${jx}px, ${jy}px, 0px) rotate(${jDeg}deg)`;
+                            wheelJitterDirty = true;
+                        }
+                        if (steerJoyEl && !joyKerbLit) {
+                            steerJoyEl.classList.add("kerb-hit");
+                            joyKerbLit = true;
+                        }
+                    } else {
+                        clearWheelFeedback();
+                    }
+
+                    if (!navigator || typeof navigator.vibrate !== "function") return;
+                    const st = sim.state.get("settings");
+                    if (st && st.vibration === false) return;
+                    if (now < hapticLockUntilMs) return;
+
+                    if (vehicle.onKerb && absMs > 2.2) {
+                        const kerbInt = clamp(vehicle.kerbIntensity || 0.70, 0.35, 1.25);
+                        const freqHz = vehicle.kerbFreqHz > 4 ? vehicle.kerbFreqHz : (absMs / 0.52);
+                        const ribPeriodMs = clamp(Math.round(1000 / Math.max(6, freqHz)), 46, 130);
+                        if (now - lastHapticMs >= ribPeriodMs) {
+                            lastHapticMs = now;
+                            navigator.vibrate(Math.round((vehicle.kerbSausage ? 18 : 13) + kerbInt * 12));
+                        }
+                        return;
+                    }
+
+                    if ((vehicle.offroadWheelCount || 0) >= 2 && absMs > 3.5) {
+                        const grassPeriodMs = clamp(Math.round(195 - absMs * 3.0), 95, 185);
+                        if (now - lastHapticMs >= grassPeriodMs) {
+                            lastHapticMs = now;
+                            const frac = clamp((vehicle.offroadWheelCount || 2) / 4.0, 0.4, 1.0);
+                            navigator.vibrate(Math.round(11 + frac * 10));
+                        }
+                        return;
+                    }
+
+                    if (vehicle.isPowerBrake && (vehicle.rpmNorm || 0) > 0.42) {
+                        if (now - lastHapticMs >= 100) {
+                            lastHapticMs = now;
+                            navigator.vibrate(14);
+                        }
+                    }
+                }
+            });
+
+            document.addEventListener("visibilitychange", () => {
+                if (document.hidden) {
+                    stopVibrationNow();
+                    clearWheelFeedback();
+                    silencePitAudio();
+                    if (touchCtrl && typeof touchCtrl.reset === "function") touchCtrl.reset();
+                    if (audio && audio.ac && audio.ac.state === "running") {
+                        try { audio.ac.suspend(); } catch (e) {}
+                    }
+                } else if (audio && audio.ac && audio.ac.state === "suspended" && audio.unlocked) {
+                    try { audio.ac.resume(); } catch (e) {}
+                }
+            });
+
+            function renderLapHistory() {
+                for (let i = 0; i < 3; i++) {
+                    if (lastLapEls[i]) {
+                        lastLapEls[i].textContent = recentLaps[i] !== undefined ? formatTime(recentLaps[i]) : "--:--.-";
+                    }
+                }
+                if (bestLapEl) {
+                    bestLapEl.textContent = bestSessionLap !== null ? formatTime(bestSessionLap) : "--:--.-";
+                }
+            }
+            renderLapHistory();
+
+            sim.bus.on("race:lapCompleted", (ev) => {
+                const finishedSec = lastSeenLapSec;
+                if (finishedSec > 10) {
+                    recentLaps.unshift(finishedSec);
+                    if (recentLaps.length > 3) recentLaps.length = 3;
+                }
+                if (ev && Number.isFinite(ev.bestLap) && ev.bestLap > 10) bestSessionLap = ev.bestLap;
+                else if (finishedSec > 10 && (bestSessionLap === null || finishedSec < bestSessionLap)) bestSessionLap = finishedSec;
+                lastSeenLapSec = 0;
+                renderLapHistory();
+            });
+
+            sim.registerModule({
+                name: "LapTimePreciseTracker",
+                fixedUpdate() {
+                    if (vehicle && vehicle.lapTime > 0.1) lastSeenLapSec = vehicle.lapTime;
+                }
+            });
+
+            const showroom = new GT.VehicleShowroom({
+                sim,
+                state: sim.state,
+                bus: sim.bus,
+                onShowLoading: (pct, msg) => showLoading(pct, msg, false),
+                onHideLoading: () => hideLoading(),
+                onUiClick: () => audio.playUiClick(),
+                onStartTrackSelect: () => {
+                    sim.state.set("mode", "TRACK_SELECT", false);
+                    sanitizeTrackSelectBranding(trackSelectOverlay, trackSpec);
+                    if (trackSelectOverlay) trackSelectOverlay.classList.remove("hidden");
+                }
+            });
+            showroom.init(sim.getContext());
+
+            if (GT.CockpitOverlay2D) {
+                try {
+                    cockpit2D = new GT.CockpitOverlay2D({
+                        sim,
+                        cameraManager: camMgr,
+                        vehicleManager: vehMgr,
+                        getVehicle: () => vehicle,
+                        isShowroomOpen: () => showroom.isOpen() || isPaused || sim.state.get("mode") !== "RACE"
+                    });
+                    sim.registerModule(cockpit2D);
+                } catch (e) {
+                    console.warn("[main] CockpitOverlay2D omitido:", e.message || e);
+                    cockpit2D = null;
+                }
+            }
+
+            const _tmpMat  = new BABYLON.Matrix();
+            const _tmpFwd  = new BABYLON.Vector3();
+            const _tmpUp   = new BABYLON.Vector3();
+            const _tmpEye  = new BABYLON.Vector3();
+            const _tmpLook = new BABYLON.Vector3();
+            let _streamTick = 0;
+
+            sim.registerModule({
+                name: "TrackRuntimeCoordinator",
+                update() {
+                    if (!trackLoaded || !vehicle || isPaused) return;
+
+                    _streamTick++;
+                    if ((_streamTick & 3) === 0 && typeof trackMgr.updateSectorStreaming === "function" && vehicle.chassisNode) {
+                        const viewDist = sim.graphics && typeof sim.graphics.getViewDistanceM === "function"
+                            ? sim.graphics.getViewDistanceM()
+                            : 360;
+                        trackMgr.updateSectorStreaming(vehicle.chassisNode.position, viewDist);
+                    }
+
+                    const a = sim.state.get("assists") || {};
+                    lastBrakeAlert = trackMgr.updateRacingLine(vehicle.trackDistM, vehicle.speedKmh, a.racingLine !== false);
+
+                    const mode = camMgr.getCurrentMode ? camMgr.getCurrentMode() : null;
+                    if (activeVehId === "aston_vantage_gte" && mode && mode.id === "cockpit" && vehicle.chassisNode && sim.camera) {
+                        const sw = (vehMgr && vehMgr.nodes && vehMgr.nodes.steeringWheel) ? vehMgr.nodes.steeringWheel : null;
+                        if (sw && (!sw.isDisposed || !sw.isDisposed())) {
+                            const q = vehicle.chassisNode.rotationQuaternion || BABYLON.Quaternion.Identity();
+                            q.toRotationMatrix(_tmpMat);
+                            BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Z, _tmpMat, _tmpFwd);
+                            BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Y, _tmpMat, _tmpUp);
+
+                            const anchor = sw.getAbsolutePosition();
+                            _tmpEye.copyFrom(anchor)
+                                .addInPlace(_tmpFwd.scale(-0.46))
+                                .addInPlace(_tmpUp.scale(0.22));
+                            const pitchRad = -5.8 * Math.PI / 180;
+                            _tmpLook.copyFrom(_tmpEye)
+                                .addInPlace(_tmpFwd.scale(Math.cos(pitchRad) * 16.0))
+                                .addInPlace(_tmpUp.scale(Math.sin(pitchRad) * 16.0));
+
+                            sim.camera.position.copyFrom(_tmpEye);
+                            sim.camera.setTarget(_tmpLook);
+                        }
+                    }
+                }
+            });
+
+            const startRaceLoop = () => {
+                try { sim.engine.stopRenderLoop(); } catch (e) {}
+                sim.running = true;
+                lastRaceTs = performance.now();
+
+                raceLoopFn = () => {
+                    if (!sim.running) return;
+                    const now = performance.now();
+                    const dtMs = Math.min(50, Math.max(1, now - lastRaceTs));
+                    lastRaceTs = now;
+                    const dt = dtMs / 1000;
+
+                    sim.frameMs = dtMs;
+                    sim._fpsSmooth = sim._fpsSmooth * 0.88 + (1000 / dtMs) * 0.12;
+                    sim.fps = Math.round(sim._fpsSmooth);
+
+                    if (!isPaused) {
+                        sim.physics.step(dt, (fixedDt) => {
+                            for (let i = 0; i < sim._modules.length; i++) {
+                                const m = sim._modules[i];
+                                if (typeof m.fixedUpdate === "function") m.fixedUpdate(fixedDt);
+                            }
+                        });
+
+                        for (let i = 0; i < sim._modules.length; i++) {
+                            const m = sim._modules[i];
+                            if (typeof m.update === "function") m.update(dt);
+                        }
+                    }
+
+                    sim.scene.render();
+                };
+                sim.engine.runRenderLoop(raceLoopFn);
+            };
+
+            const stopRaceLoop = () => {
+                sim.running = false;
+                stopVibrationNow();
+                clearWheelFeedback();
+                hideBrakeAlertNow();
+                closePitUi();
+                if (raceLoopFn) {
+                    try { sim.engine.stopRenderLoop(raceLoopFn); } catch (e) {}
+                    raceLoopFn = null;
+                }
+                if (cockpit2D && typeof cockpit2D._deactivate === "function" && vehicle) {
+                    try { cockpit2D._deactivate(vehicle); } catch (e) {}
+                }
+            };
+
+            const onViewportEvent = () => {
+                if (sim.running && sim.graphics && typeof sim.graphics.syncCanvasSize === "function") {
+                    sim.graphics.syncCanvasSize(false);
+                }
+            };
+            window.addEventListener("resize", onViewportEvent, { passive: true });
+            window.addEventListener("orientationchange", () => setTimeout(onViewportEvent, 160), { passive: true });
+            document.addEventListener("fullscreenchange", () => setTimeout(onViewportEvent, 140));
+            document.addEventListener("webkitfullscreenchange", () => setTimeout(onViewportEvent, 140));
+
+            async function launchRaceOnTrack() {
+                if (isLoadingRace) return;
+                isLoadingRace = true;
+
+                if (trackSelectOverlay) trackSelectOverlay.classList.add("hidden");
+                showLoading(12, "Preparando Autódromo Veloz GP...", false);
+
+                try {
+                    const vid = ALLOWED_VEHICLES.has(sim.state.get("selectedVehicleId"))
+                        ? sim.state.get("selectedVehicleId")
+                        : "ferrari_f40";
+                    const spec = vehicleRegistry.get(vid) || vehicleRegistry.get("ferrari_f40");
+                    const paintId = (spec.modelAsset && spec.modelAsset.defaultPaintId)
+                        ? spec.modelAsset.defaultPaintId
+                        : (vid === "aston_vantage_gte" ? "factory_livery" : "rosso_corsa");
+
+                    sim.state.set("selectedVehicleId", vid, true);
+                    sim.state.set("selectedPaintId", paintId, true);
+
+                    if (!trackLoaded) {
+                        showLoading(24, "Cargando pista y calle de boxes...");
+                        await trackMgr.loadTrack(trackSpec, (m) => showLoading(42, m), spec);
+
+                        showLoading(54, "Construyendo tribunas, puentes y entorno GP...");
+                        const sceneryReady = await ensureTrackSceneryScript();
+                        if (sceneryReady && GT.TrackSceneryBuilder && typeof GT.TrackSceneryBuilder.build === "function") {
+                            try {
+                                GT.TrackSceneryBuilder.build(trackMgr, sim.scene);
+                            } catch (scErr) {
+                                console.warn("[main] TrackSceneryBuilder omitido:", scErr && scErr.message ? scErr.message : scErr);
+                            }
+                        }
+
+                        bakeStaticMinimap();
+                        const spawn = trackMgr.getSpawnTransform();
+
+                        showLoading(66, "Configurando física de vehículo y neumáticos...");
+                        vehicle = sim.registerModule(new GT.VehiclePhysics(spec, spawn.pos));
+                        vehicle.setTrackManager(trackMgr);
+
+                        showLoading(78, "Cargando modelo 3D del vehículo...");
+                        await vehMgr.attachToVehicle(vehicle);
+
+                        audio.setTargetVehicle(vehicle);
+                        camMgr.setTargetVehicle(vehicle);
+                        activeVehId = vid;
+                        trackLoaded = true;
+                    } else if (activeVehId !== vid) {
+                        showLoading(48, "Cambiando vehículo...");
+                        const spawn = trackMgr.getSpawnTransform();
+                        vehicle.spec = spec;
+                        for (let i = 0; i < 4; i++) {
+                            if (vehicle.wheelState[i] && spec.wheels[i]) vehicle.wheelState[i].spec = spec.wheels[i];
+                        }
+                        vehicle.bestLap = null;
+                        vehicle.lap = 1;
+                        vehicle.reset(spawn.pos, spawn.heading);
+
+                        showLoading(72, "Cargando modelo 3D del vehículo...");
+                        await vehMgr.attachToVehicle(vehicle);
+                        activeVehId = vid;
+
+                        if (typeof trackMgr.computeAdaptiveRacingLine === "function") trackMgr.computeAdaptiveRacingLine(spec);
+                        audio.setTargetVehicle(vehicle);
+                        camMgr.setTargetVehicle(vehicle);
+                    } else {
+                        const spawn = trackMgr.getSpawnTransform();
+                        vehicle.reset(spawn.pos, spawn.heading);
+                    }
+
+                    recentLaps = [];
+                    bestSessionLap = null;
+                    lastSeenLapSec = 0;
+                    lastBrakeAlert = null;
+                    renderLapHistory();
+                    syncReverseButton(false);
+                    hideBrakeAlertNow();
+                    closePitUi();
+
+                    if (vid === "ferrari_f40" && cockpit2D && typeof cockpit2D.preload === "function") {
+                        showLoading(85, "Cargando vista de cabina...");
+                        await cockpit2D.preload("ferrari_f40");
+                    }
+
+                    showLoading(93, "Compilando shaders y gráficos en GPU...");
+                    sim.scene.activeCamera = sim.camera;
+                    sim.graphics.syncCanvasSize(true);
+                    if (typeof trackMgr.updateSectorStreaming === "function" && vehicle && vehicle.chassisNode) {
+                        trackMgr.updateSectorStreaming(vehicle.chassisNode.position, sim.graphics.getViewDistanceM(), true);
+                    }
+
+                    isPaused = false;
+                    sim.state.set("mode", "RACE", false);
+                    if (hudMenuModal) hudMenuModal.classList.add("hidden");
+                    if (pauseModal)   pauseModal.classList.add("hidden");
+                    syncHudVisibility();
+                    syncPauseModal();
+                    if (driveHud) driveHud.classList.remove("hidden");
+
+                    const curAssists = sim.state.get("assists") || {};
+                    if (typeof trackMgr.updateRacingLine === "function") {
+                        lastBrakeAlert = trackMgr.updateRacingLine(vehicle.trackDistM, vehicle.speedKmh, curAssists.racingLine !== false);
+                    }
+
+                    startRaceLoop();
+                    startHudTicker();
+                    await waitForSceneGpuReady(sim.scene, 3);
+
+                    window.dispatchEvent(new Event("resize"));
+                    audio.unlock();
+                    if (typeof audio.setRaceAudioActive === "function") audio.setRaceAudioActive(true);
+                    showLoading(100, "Listo");
+                    hideLoading();
+                } catch (err) {
+                    window.__gtBootError(err && err.message ? err.message : String(err));
+                } finally {
+                    isLoadingRace = false;
+                }
+            }
+
+            if (btnBackToGarage) {
+                btnBackToGarage.addEventListener("click", () => {
+                    audio.playUiClick();
+                    if (trackSelectOverlay) trackSelectOverlay.classList.add("hidden");
+                    sim.state.set("mode", "GARAGE", false);
+                    showroom.open({ vehicleId: sim.state.get("selectedVehicleId") });
+                });
+            }
+            if (btnStartTrack) {
+                btnStartTrack.addEventListener("click", () => {
+                    audio.playUiClick();
+                    launchRaceOnTrack();
+                });
+            }
+
+            const btnCam    = document.getElementById("btnCam");
+            const btnCamTxt = document.getElementById("btnCamTxt");
+            const syncCamBtn = () => {
+                if (!camMgr.getCurrentMode) return;
+                const lbl = cleanCamLabel(camMgr.getCurrentMode().label);
+                if (btnCamTxt) btnCamTxt.textContent = lbl;
+                else if (btnCam) btnCam.textContent = lbl;
+            };
+            syncCamBtn();
+            if (btnCam) {
+                btnCam.addEventListener("click", () => {
+                    audio.playUiClick();
+                    camMgr.cycleMode();
+                    syncCamBtn();
+                });
+            }
+            sim.bus.on("camera:changed", syncCamBtn);
+
+            const btnHudMenu          = document.getElementById("btnHudMenu");
+            const hudMenuModal        = document.getElementById("hudMenuModal");
+            const btnCloseHudMenu     = document.getElementById("btnCloseHudMenu");
+            const btnCloseHudMenuFoot = document.getElementById("btnCloseHudMenuFoot");
+            const btnTogWheels        = document.getElementById("btnTogWheels");
+            const btnTogSpeed         = document.getElementById("btnTogSpeed");
+            const btnTogPitHud        = document.getElementById("btnTogPitHud");
+            const btnTogMap           = document.getElementById("btnTogMap");
+
+            function patchHudSafe(partial) {
+                if (typeof sim.state.patchHud === "function") {
+                    sim.state.patchHud(partial);
+                } else {
+                    const prev = sim.state.get("hud") || { wheelsPhysics: false, speedGear: true, pitStatus: true, minimap: true };
+                    sim.state.set("hud", { ...prev, ...partial }, true);
+                }
+            }
+
+            function setElVisible(el, visible) {
+                if (!el) return;
+                el.classList.toggle("hidden", !visible);
+                el.style.display = visible ? "" : "none";
+            }
+
+            function syncHudVisibility() {
+                const h = sim.state.get("hud") || { wheelsPhysics: false, speedGear: true, pitStatus: true, minimap: true };
+                const wOn = !!h.wheelsPhysics;
+                const sOn = h.speedGear !== false;
+                const pOn = h.pitStatus !== false;
+                const mOn = h.minimap !== false;
+
+                setElVisible(surfPanel, wOn);
+                setElVisible(hudSpeedBox, sOn);
+                setElVisible(hudPitStatusBox, pOn);
+                setElVisible(minimapBox, mOn);
+
+                const setT = (b, on) => {
+                    if (!b) return;
+                    b.textContent = on ? "ON" : "OFF";
+                    b.classList.toggle("on", on);
+                };
+                setT(btnTogWheels, wOn);
+                setT(btnTogSpeed, sOn);
+                setT(btnTogPitHud, pOn);
+                setT(btnTogMap, mOn);
+            }
+            syncHudVisibility();
+
+            const closeHudMenu = () => {
+                audio.playUiClick();
+                if (hudMenuModal) hudMenuModal.classList.add("hidden");
+            };
+
+            if (btnHudMenu && hudMenuModal) {
+                btnHudMenu.addEventListener("click", () => {
+                    audio.playUiClick();
+                    if (pauseModal) pauseModal.classList.add("hidden");
+                    syncHudVisibility();
+                    hudMenuModal.classList.remove("hidden");
+                });
+            }
+            if (btnCloseHudMenu)     btnCloseHudMenu.addEventListener("click", closeHudMenu);
+            if (btnCloseHudMenuFoot) btnCloseHudMenuFoot.addEventListener("click", closeHudMenu);
+            if (hudMenuModal) {
+                hudMenuModal.addEventListener("click", (ev) => {
+                    if (ev.target === hudMenuModal) closeHudMenu();
+                });
+            }
+
+            if (btnTogWheels) btnTogWheels.addEventListener("click", () => { audio.playUiClick(); patchHudSafe({ wheelsPhysics: !((sim.state.get("hud") || {}).wheelsPhysics) }); syncHudVisibility(); });
+            if (btnTogSpeed)  btnTogSpeed.addEventListener("click",  () => { audio.playUiClick(); patchHudSafe({ speedGear: (sim.state.get("hud") || {}).speedGear === false }); syncHudVisibility(); });
+            if (btnTogPitHud) btnTogPitHud.addEventListener("click", () => { audio.playUiClick(); patchHudSafe({ pitStatus: (sim.state.get("hud") || {}).pitStatus === false }); syncHudVisibility(); });
+            if (btnTogMap)    btnTogMap.addEventListener("click",    () => { audio.playUiClick(); patchHudSafe({ minimap: (sim.state.get("hud") || {}).minimap === false }); syncHudVisibility(); });
+
+            const btnPause        = document.getElementById("btnPause");
+            const pauseModal      = document.getElementById("pauseModal");
+            const btnClosePauseX  = document.getElementById("btnClosePauseX");
+            const btnResumeRace   = document.getElementById("btnResumeRace");
+            const btnWearMult     = document.getElementById("btnWearMult");
+            const btnTeleportPit  = document.getElementById("btnTeleportPit");
+            const btnPauseTrans   = document.getElementById("btnPauseTrans");
+            const btnPauseSound   = document.getElementById("btnPauseSound");
+            const btnPauseEffects = document.getElementById("btnPauseEffects");
+            const btnPauseMusic   = document.getElementById("btnPauseMusic");
+            const btnPauseVib     = document.getElementById("btnPauseVib");
+            const btnAbs          = document.getElementById("btnAbs");
+            const btnTcs          = document.getElementById("btnTcs");
+            const btnAsm          = document.getElementById("btnAsm");
+            const btnRacingLine   = document.getElementById("btnRacingLine");
+            const btnAiGuide      = document.getElementById("btnAiGuide");
+            const btnResetRace    = document.getElementById("btnResetRace");
+            const btnPauseGarage  = document.getElementById("btnPauseGarage");
+            const mtPaddles       = document.getElementById("mtPaddles");
+
+            function getCurrentWearMult() {
+                const s = sim.state.get("settings") || {};
+                return (typeof s.wearMult === "number" && Number.isFinite(s.wearMult) && s.wearMult >= 0) ? s.wearMult : 1;
+            }
+
+            function syncPauseModal() {
+                const wm = getCurrentWearMult();
+                if (btnWearMult) {
+                    btnWearMult.textContent = wm === 0 ? "OFF" : ("x" + wm);
+                    btnWearMult.classList.toggle("on", wm > 0);
+                }
+
+                const mode = sim.state.get("transmission") || "AT";
+                if (btnPauseTrans) {
+                    btnPauseTrans.textContent = mode === "MT" ? "MANUAL (MT)" : "AUTO (AT)";
+                    btnPauseTrans.classList.toggle("on", mode === "MT");
+                }
+                if (mtPaddles) mtPaddles.classList.toggle("hidden", mode !== "MT");
+
+                const s = sim.state.get("settings") || { sound: true, effects: true, music: true, vibration: true };
+                const setOnOff = (b, v) => {
+                    if (!b) return;
+                    const on = v !== false;
+                    b.textContent = on ? "ON" : "OFF";
+                    b.classList.toggle("on", on);
+                };
+                setOnOff(btnPauseSound, s.sound);
+                setOnOff(btnPauseEffects, s.effects);
+                setOnOff(btnPauseMusic, s.music);
+                setOnOff(btnPauseVib, s.vibration);
+
+                const a = sim.state.get("assists") || {};
+                if (btnAbs) { btnAbs.textContent = "ABS: " + (a.abs ? "ON" : "OFF"); btnAbs.classList.toggle("on", !!a.abs); }
+                if (btnTcs) { btnTcs.textContent = "TCS: " + (a.tcs || 0) + "%"; btnTcs.classList.toggle("on", (a.tcs || 0) > 0); }
+                if (btnAsm) { btnAsm.textContent = "ESC: " + (a.asm || 0) + "%"; btnAsm.classList.toggle("on", (a.asm || 0) > 0); }
+                if (btnRacingLine) setOnOff(btnRacingLine, a.racingLine !== false);
+                if (btnAiGuide) {
+                    const g = a.aiGuide || 0;
+                    btnAiGuide.textContent = g > 0 ? (g + "%") : "OFF";
+                    btnAiGuide.classList.toggle("on", g > 0);
+                }
+            }
+            syncPauseModal();
+
+            function setPaused(paused) {
+                isPaused = !!paused;
+                if (pauseModal) pauseModal.classList.toggle("hidden", !isPaused);
+                if (hudMenuModal && isPaused) hudMenuModal.classList.add("hidden");
+
+                if (isPaused) {
+                    if (pitStopModal && !pitStopModal.classList.contains("hidden")) {
+                        pitModalSuspendedByPause = true;
+                        pitStopModal.classList.add("hidden");
+                    }
+                    stopVibrationNow();
+                    clearWheelFeedback();
+                    hideBrakeAlertNow();
+                    silencePitAudio();
+                    if (touchCtrl && typeof touchCtrl.reset === "function") touchCtrl.reset();
+                    if (cockpit2D && typeof cockpit2D._deactivate === "function" && vehicle) {
+                        try { cockpit2D._deactivate(vehicle); } catch (e) {}
+                    }
+                } else if (pitModalSuspendedByPause) {
+                    pitModalSuspendedByPause = false;
+                    if (vehicle && vehicle.pitStopState === "READY" && pitStopModal) {
+                        syncPitModalUi();
+                        pitStopModal.classList.remove("hidden");
+                    }
+                }
+
+                sim.state.set("mode", isPaused ? "PAUSED" : "RACE", false);
+                if (typeof audio.setRaceAudioActive === "function") audio.setRaceAudioActive(!isPaused);
+                syncPauseModal();
+            }
+
+            if (btnPause)       btnPause.addEventListener("click", () => { audio.playUiClick(); setPaused(true); });
+            if (btnResumeRace)  btnResumeRace.addEventListener("click", () => { audio.playUiClick(); setPaused(false); });
+            if (btnClosePauseX) btnClosePauseX.addEventListener("click", () => { audio.playUiClick(); setPaused(false); });
+            if (pauseModal) {
+                pauseModal.addEventListener("click", (ev) => {
+                    if (ev.target === pauseModal) { audio.playUiClick(); setPaused(false); }
+                });
+            }
+
+            window.addEventListener("keydown", (ev) => {
+                if (ev.repeat) return;
+                const mode = sim.state.get("mode");
+                if (mode !== "RACE" && mode !== "PAUSED") return;
+                if (ev.key === "Escape" || ev.key === "p" || ev.key === "P") {
+                    if (hudMenuModal && !hudMenuModal.classList.contains("hidden")) closeHudMenu();
+                    else { audio.playUiClick(); setPaused(!isPaused); }
+                } else if ((ev.key === "c" || ev.key === "C") && mode === "RACE" && !isPaused) {
+                    audio.playUiClick();
+                    camMgr.cycleMode();
+                    syncCamBtn();
+                }
+            });
+
+            if (btnWearMult) {
+                btnWearMult.addEventListener("click", () => {
+                    audio.playUiClick();
+                    const cur = getCurrentWearMult();
+                    const idx = WEAR_MULT_CYCLE.indexOf(cur);
+                    sim.state.patchSettings({ wearMult: WEAR_MULT_CYCLE[(idx + 1) % WEAR_MULT_CYCLE.length] });
+                    syncPauseModal();
+                });
+            }
+
+            if (btnTeleportPit) {
+                btnTeleportPit.addEventListener("click", () => {
+                    audio.playUiClick();
+                    closePitUi();
+                    if (vehicle && typeof vehicle.teleportToPitEntry === "function") {
+                        vehicle.teleportToPitEntry();
+                        if (typeof trackMgr.updateSectorStreaming === "function" && vehicle.chassisNode) {
+                            trackMgr.updateSectorStreaming(vehicle.chassisNode.position, sim.graphics.getViewDistanceM(), true);
+                        }
+                    }
+                    setPaused(false);
+                });
+            }
+
+            if (btnPauseTrans) {
+                btnPauseTrans.addEventListener("click", () => {
+                    audio.playUiClick();
+                    sim.state.set("transmission", sim.state.get("transmission") === "MT" ? "AT" : "MT", true);
+                    syncPauseModal();
+                });
+            }
+
+            const bindPauseSetting = (btn, key) => {
+                if (!btn) return;
+                btn.addEventListener("click", () => {
+                    const cur = (sim.state.get("settings") || {})[key] !== false;
+                    sim.state.patchSettings({ [key]: !cur });
+                    if (key === "vibration" && cur) stopVibrationNow();
+                    syncPauseModal();
+                    audio.playUiClick();
+                });
+            };
+            bindPauseSetting(btnPauseSound, "sound");
+            bindPauseSetting(btnPauseEffects, "effects");
+            bindPauseSetting(btnPauseMusic, "music");
+            bindPauseSetting(btnPauseVib, "vibration");
+
+            if (btnAbs) btnAbs.addEventListener("click", () => { audio.playUiClick(); sim.state.patchAssists({ abs: !sim.state.get("assists").abs }); syncPauseModal(); });
+            if (btnTcs) btnTcs.addEventListener("click", () => { audio.playUiClick(); sim.state.patchAssists({ tcs: ((sim.state.get("assists").tcs || 0) + 20) % 120 }); syncPauseModal(); });
+            if (btnAsm) btnAsm.addEventListener("click", () => { audio.playUiClick(); sim.state.patchAssists({ asm: ((sim.state.get("assists").asm || 0) + 20) % 120 }); syncPauseModal(); });
+            if (btnRacingLine) {
+                btnRacingLine.addEventListener("click", () => {
+                    audio.playUiClick();
+                    const nextVal = sim.state.get("assists").racingLine === false;
+                    sim.state.patchAssists({ racingLine: nextVal });
+                    if (!nextVal) hideBrakeAlertNow();
+                    if (trackLoaded && vehicle && typeof trackMgr.updateRacingLine === "function") {
+                        lastBrakeAlert = trackMgr.updateRacingLine(vehicle.trackDistM, vehicle.speedKmh, nextVal);
+                    }
+                    syncPauseModal();
+                });
+            }
+            if (btnAiGuide) btnAiGuide.addEventListener("click", () => { audio.playUiClick(); sim.state.patchAssists({ aiGuide: ((sim.state.get("assists").aiGuide || 0) + 25) % 100 }); syncPauseModal(); });
+
+            if (btnResetRace) {
+                btnResetRace.addEventListener("click", () => {
+                    audio.playUiClick();
+                    recentLaps = [];
+                    lastSeenLapSec = 0;
+                    lastBrakeAlert = null;
+                    renderLapHistory();
+                    syncReverseButton(false);
+                    hideBrakeAlertNow();
+                    closePitUi();
+                    sim.bus.emit("vehicle:reset");
+                    setPaused(false);
+                });
+            }
+            if (btnPauseGarage) {
+                btnPauseGarage.addEventListener("click", () => {
+                    audio.playUiClick();
+                    isPaused = false;
+                    stopVibrationNow();
+                    clearWheelFeedback();
+                    hideBrakeAlertNow();
+                    closePitUi();
+                    if (pauseModal) pauseModal.classList.add("hidden");
+                    if (hudMenuModal) hudMenuModal.classList.add("hidden");
+                    if (typeof audio.setRaceAudioActive === "function") audio.setRaceAudioActive(false);
+                    stopRaceLoop();
+                    if (driveHud) driveHud.classList.add("hidden");
+                    sim.state.set("mode", "GARAGE", false);
+                    showroom.open({ vehicleId: sim.state.get("selectedVehicleId") });
+                });
+            }
+
+            function startHudTicker() {
+                if (hudIntervalId) return;
+                hudIntervalId = setInterval(() => {
+                    if (!sim.running || !trackLoaded || !vehicle || isPaused || showroom.isOpen()) return;
+                    const t = vehicle.getTelemetry();
+
+                    if (lapTimeEl) lapTimeEl.textContent = formatTime(t.lapTime);
+                    syncReverseButton(t.gear === -1);
+
+                    if (hudSpeedBox && !hudSpeedBox.classList.contains("hidden")) {
+                        if (gearEl) gearEl.textContent = t.gear === -1 ? "R" : (t.gear === 0 ? "N" : String(t.gear));
+                        if (kmhEl)  kmhEl.textContent  = String(Math.round(t.speedKmh));
+                        updateRpmLedsAndAssists(t);
+                    }
+
+                    updatePitStatusHud(t);
+                    updatePitBannerUi(t);
+
+                    const assists = sim.state.get("assists") || {};
+                    const showBrakeAlert = (assists.racingLine !== false) && (t.gear >= 1) && !t.inPitLane && !t.pitAutopilotActive && (t.pitStopState === "NONE");
+                    updateBrakeAlertUi(lastBrakeAlert, showBrakeAlert);
+
+                    if (minimapBox && !minimapBox.classList.contains("hidden")) {
+                        drawMinimap(t.x, t.z, vehicle.heading || 0);
+                    }
+
+                    if (surfPanel && !surfPanel.classList.contains("hidden")) {
+                        let uniqueSurfCount = 0;
+                        const firstSurfId = t.wheels[0] ? t.wheels[0].surfaceId : "asphalt_dry";
+                        for (let i = 0; i < 4; i++) {
+                            const ws = t.wheels[i];
+                            if (ws.surfaceId !== firstSurfId) uniqueSurfCount++;
+                            const ui = tsWheels[i];
+                            const lossPct = Math.max(0, Math.min(100, Math.round((ws.tractionLoss || 0) * 100)));
+                            const gripPct = Math.max(0, Math.min(110, Math.round(ws.gripPct !== undefined ? ws.gripPct : 100)));
+                            const suspPct = Math.max(0, Math.min(100, Math.round(ws.suspPct || 0)));
+                            if (ui.surf) {
+                                ui.surf.textContent = ws.surfaceShort || "ASF";
+                                ui.surf.style.background = ws.surfaceColor || "#94a3b8";
+                            }
+                            if (ui.grip) {
+                                ui.grip.textContent = `G:${gripPct}`;
+                                ui.grip.style.color = gripPct < 48 ? "#ff4d5a" : (gripPct < 80 ? "#facc15" : "#22e58b");
+                            }
+                            if (ui.loss) {
+                                ui.loss.textContent = `P:${lossPct}`;
+                                ui.loss.style.color = lossPct > 35 ? "#ff4d5a" : (lossPct > 12 ? "#facc15" : "#cbd5e1");
+                            }
+                            if (ui.spd)   ui.spd.textContent   = `${Math.round(ws.wheelSpeedKmh || 0)}`;
+                            if (ui.susp)  ui.susp.textContent  = `S:${suspPct}`;
+                            if (ui.force) ui.force.textContent = `${fmtForceKn(ws.fLongN)}/${fmtForceKn(ws.fLatN)}`;
+                            if (ui.lossBar) {
+                                ui.lossBar.style.width = lossPct + "%";
+                                ui.lossBar.style.background = ws.locked ? "#ef4444" : (lossPct > 35 ? "#f97316" : "#facc15");
+                            }
+                        }
+                        if (stSummaryEl) {
+                            if (t.pitStopState === "SERVICING") {
+                                stSummaryEl.textContent = "SERVICIO BOXES";
+                                stSummaryEl.style.color = "#4ade80";
+                            } else if (t.brakeFadePct >= 8) {
+                                stSummaryEl.textContent = `FRENOS ${Math.round(t.brakeTempFrontC)}°C`;
+                                stSummaryEl.style.color = "#f97316";
+                            } else if (t.pitAutopilotActive) {
+                                stSummaryEl.textContent = "PILOTO AUTO BOXES";
+                                stSummaryEl.style.color = "#facc15";
+                            } else if (t.inPitLane) {
+                                stSummaryEl.textContent = "CALLE DE BOXES";
+                                stSummaryEl.style.color = "#facc15";
+                            } else if (uniqueSurfCount > 0) {
+                                stSummaryEl.textContent = "MIXTO (SPLIT-μ)";
+                                stSummaryEl.style.color = "#facc15";
+                            } else if (t.offroadWheelCount >= 3) {
+                                stSummaryEl.textContent = (t.wheels[0] && t.wheels[0].surfaceLabel ? t.wheels[0].surfaceLabel : "CÉSPED").toUpperCase();
+                                stSummaryEl.style.color = "#f97316";
+                            } else if (t.onKerb) {
+                                stSummaryEl.textContent = t.kerbSausage ? "PIANO DISUASOR" : "PIANO GP";
+                                stSummaryEl.style.color = "#ff4d5a";
+                            } else {
+                                stSummaryEl.textContent = "ASFALTO SECO";
+                                stSummaryEl.style.color = "#22e58b";
+                            }
+                        }
+                    }
+                }, 66);
+            }
+
+            showLoading(100, "Sistema listo", true);
+            if (bootOverlay) {
+                let started = false;
+                const onStartTouch = (e) => {
+                    if (started) return;
+                    started = true;
+                    if (e && e.preventDefault) e.preventDefault();
+                    requestFullscreenSync();
+                    audio.unlock();
+                    if (typeof audio.setRaceAudioActive === "function") audio.setRaceAudioActive(false);
+                    sim.state.set("mode", "GARAGE", false);
+                    showroom.open({ vehicleId: sim.state.get("selectedVehicleId") });
+                };
+                bootOverlay.addEventListener("touchend", onStartTouch, { once: true, passive: false });
+                bootOverlay.addEventListener("click", onStartTouch, { once: true });
+            }
+        } catch (err) {
+            window.__gtBootError(err && err.message ? err.message : String(err));
+        }
+    }
+
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootstrap);
+    else bootstrap();
+})(window.GT = window.GT || {});

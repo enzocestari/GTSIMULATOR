@@ -1,0 +1,1298 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>GTsimulation</title>
+    <link rel="stylesheet" href="css/core.css">
+    <link rel="stylesheet" href="css/hud.css">
+    <link rel="stylesheet" href="css/showroom.css">
+    <style>
+        /* =========================================================
+           CANVAS PANTALLA COMPLETA + BLOQUEO DE REBOTE TÁCTIL
+           ========================================================= */
+        html, body {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            overscroll-behavior: none;
+            background: #000000;
+            -webkit-tap-highlight-color: transparent;
+        }
+        #renderCanvas {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            display: block;
+            touch-action: none;
+        }
+
+        /* =========================================================
+           PANTALLA DE INICIO / CARGA (TODA AZUL OPACA)
+           ========================================================= */
+        .gt-boot-blue {
+            position: fixed;
+            inset: 0;
+            z-index: 120;
+            background: linear-gradient(160deg, #0b2c6b 0%, #071d49 55%, #041230 100%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            text-align: center;
+            transition: opacity 0.28s ease;
+            touch-action: manipulation;
+        }
+        .gt-boot-blue.fade-out { opacity: 0; pointer-events: none; }
+        .gt-boot-blue.hidden { display: none !important; }
+        .gt-boot-title {
+            font-size: clamp(28px, 6vw, 44px);
+            font-weight: 900;
+            letter-spacing: 2px;
+            color: #ffffff;
+            margin-bottom: 22px;
+        }
+        .gt-boot-bar-wrap {
+            width: min(380px, 78vw);
+            height: 6px;
+            border-radius: 99px;
+            background: rgba(255, 255, 255, 0.2);
+            overflow: hidden;
+            margin-bottom: 10px;
+        }
+        .gt-boot-bar-fill {
+            width: 6%;
+            height: 100%;
+            background: #ffffff;
+            border-radius: 99px;
+            transition: width 0.2s ease;
+        }
+        .gt-boot-meta {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.6px;
+            color: rgba(255, 255, 255, 0.85);
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            min-height: 18px;
+        }
+        .gt-boot-pct {
+            font-weight: 900;
+            color: #60a5fa;
+        }
+        .gt-boot-tap {
+            margin-top: 26px;
+            font-size: clamp(14px, 3vw, 18px);
+            font-weight: 600;
+            letter-spacing: 1.4px;
+            color: #ffffff;
+            background: transparent;
+            border: none;
+            padding: 0;
+            animation: gtSoftBlink 1.7s ease-in-out infinite;
+        }
+        @keyframes gtSoftBlink {
+            0%, 100% { opacity: 0.28; }
+            50% { opacity: 1.0; }
+        }
+
+        /* =========================================================
+           PANTALLA DE SELECCIÓN DE CIRCUITOS
+           ========================================================= */
+        .gt-track-select {
+            position: fixed;
+            inset: 0;
+            z-index: 80;
+            background: linear-gradient(160deg, #0b2454 0%, #071530 100%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+            padding: 20px;
+        }
+        .gt-track-select.hidden { display: none !important; }
+        .gt-ts-header {
+            font-size: 13px;
+            font-weight: 800;
+            letter-spacing: 2px;
+            color: rgba(255, 255, 255, 0.72);
+            text-transform: uppercase;
+        }
+        .gt-ts-card {
+            width: min(360px, 84vw);
+            padding: 22px 24px;
+            border-radius: 14px;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1.5px solid rgba(255, 255, 255, 0.28);
+            text-align: center;
+        }
+        .gt-ts-name {
+            font-size: 24px;
+            font-weight: 900;
+            letter-spacing: 1px;
+            color: #ffffff;
+        }
+        .gt-ts-sub {
+            margin-top: 6px;
+            font-size: 11px;
+            color: rgba(255, 255, 255, 0.75);
+            letter-spacing: 0.6px;
+            font-family: ui-monospace, monospace;
+        }
+        .gt-ts-actions {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .gt-btn-primary {
+            height: 40px;
+            padding: 0 30px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.4);
+            background: #e11d48;
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 900;
+            letter-spacing: 1.2px;
+            cursor: pointer;
+        }
+        .gt-btn-primary:active { transform: scale(0.97); }
+        .gt-btn-ghost {
+            height: 40px;
+            padding: 0 18px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            background: rgba(255, 255, 255, 0.08);
+            color: #ffffff;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.8px;
+            cursor: pointer;
+        }
+
+        /* =========================================================
+           HUD MOTORSPORT PRO EN PISTA (ZERO SOLAPAMIENTO EN MÓVIL)
+           ========================================================= */
+        .hud-layer.hidden,
+        .hud-speed-right.hidden,
+        .hud-pit-status.hidden,
+        .minimap-box.hidden,
+        .surf-telem-panel.hidden,
+        .hud-brake-alert.hidden,
+        .hud-pit-banner.hidden,
+        .pit-service-card.hidden {
+            display: none !important;
+        }
+        .hud-top-clean {
+            position: fixed;
+            top: max(6px, env(safe-area-inset-top));
+            left: max(10px, env(safe-area-inset-left));
+            right: max(10px, env(safe-area-inset-right));
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            pointer-events: none;
+            z-index: 30;
+        }
+        .hud-left-clean {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 5px;
+            pointer-events: auto;
+        }
+        .hud-right-clean {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 4px;
+            pointer-events: none;
+        }
+        .hud-times-box {
+            padding: 5px 9px;
+            border-radius: 8px;
+            background: rgba(6, 12, 24, 0.70);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            min-width: 120px;
+            pointer-events: none;
+        }
+        .hud-partial-time {
+            font-size: 14.5px;
+            font-weight: 900;
+            color: #ffffff;
+            line-height: 1.15;
+            margin-bottom: 2px;
+        }
+        .hud-last-times {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            font-size: 9.5px;
+            font-weight: 700;
+            color: #f87171;
+        }
+        .hud-best-time {
+            margin-top: 2px;
+            padding-top: 2px;
+            border-top: 1px solid rgba(255, 255, 255, 0.12);
+            font-size: 10px;
+            font-weight: 900;
+            color: #4ade80;
+        }
+        .hud-center-clean {
+            position: fixed;
+            top: max(6px, env(safe-area-inset-top));
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 5px;
+            pointer-events: none;
+            z-index: 32;
+        }
+        .hud-center-btns {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            pointer-events: auto;
+        }
+
+        /* Alerta compacta de frenado y marcha sugerida por Trazada IA */
+        .hud-brake-alert {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            padding: 4px 11px;
+            border-radius: 999px;
+            background: rgba(12, 18, 30, 0.84);
+            border: 1.5px solid rgba(250, 204, 21, 0.76);
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            font-size: 11px;
+            font-weight: 900;
+            letter-spacing: 0.8px;
+            color: #fde047;
+            pointer-events: none;
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+        }
+        .hud-brake-alert.brake {
+            background: rgba(127, 29, 29, 0.90);
+            border-color: rgba(252, 165, 165, 0.94);
+            color: #ffffff;
+            box-shadow: 0 0 16px rgba(239, 68, 68, 0.55);
+        }
+        .hud-brake-alert.danger {
+            background: rgba(185, 28, 28, 0.96);
+            border-color: #ffffff;
+            color: #ffffff;
+            box-shadow: 0 0 22px rgba(244, 63, 94, 0.85);
+            animation: gtBrakePulse 0.24s ease-in-out infinite alternate;
+        }
+        .hud-brake-gear {
+            min-width: 19px;
+            height: 19px;
+            padding: 0 4px;
+            border-radius: 5px;
+            background: rgba(0, 0, 0, 0.45);
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 11px;
+            color: #ffffff;
+        }
+        @keyframes gtBrakePulse {
+            from { transform: scale(1.0); }
+            to { transform: scale(1.06); }
+        }
+
+        /* Banner de Calle de Boxes / Limitador 80 km/h / Alerta de Nafta */
+        .hud-pit-banner {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 4px 12px;
+            border-radius: 999px;
+            background: rgba(12, 18, 30, 0.88);
+            border: 1.5px solid rgba(250, 204, 21, 0.86);
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.50);
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            font-size: 10.5px;
+            font-weight: 900;
+            letter-spacing: 0.7px;
+            color: #fde047;
+            pointer-events: none;
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+            white-space: nowrap;
+        }
+        .hud-pit-banner.limiter {
+            background: rgba(113, 63, 18, 0.92);
+            border-color: #fde047;
+            color: #fef9c3;
+            box-shadow: 0 0 16px rgba(250, 204, 21, 0.45);
+        }
+        .hud-pit-banner.box-stop {
+            background: rgba(21, 128, 61, 0.92);
+            border-color: #86efac;
+            color: #ffffff;
+            box-shadow: 0 0 18px rgba(34, 197, 94, 0.55);
+        }
+        .hud-pit-banner.fuel-warn {
+            background: rgba(153, 27, 27, 0.92);
+            border-color: #fca5a5;
+            color: #ffffff;
+            animation: gtBrakePulse 0.35s ease-in-out infinite alternate;
+        }
+        .hud-pit-sub {
+            padding: 1px 6px;
+            border-radius: 99px;
+            background: rgba(0, 0, 0, 0.38);
+            color: #ffffff;
+            font-size: 10px;
+        }
+
+        /* Tarjeta flotante de parada en curso (deja libre el centro para ver el auto en el gato 3D) */
+        .pit-service-card {
+            width: min(278px, 72vw);
+            padding: 7px 11px;
+            border-radius: 12px;
+            background: rgba(8, 15, 29, 0.90);
+            border: 1.5px solid rgba(250, 204, 21, 0.85);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.62);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            pointer-events: none;
+        }
+        .ps-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 10.5px;
+            font-weight: 900;
+            color: #fde047;
+            letter-spacing: 0.7px;
+        }
+        .ps-time {
+            color: #ffffff;
+            font-size: 11.5px;
+        }
+        .ps-bar-bg {
+            height: 6px;
+            border-radius: 99px;
+            background: rgba(255, 255, 255, 0.14);
+            overflow: hidden;
+        }
+        .ps-bar-fill {
+            width: 0%;
+            height: 100%;
+            background: linear-gradient(90deg, #facc15 0%, #4ade80 100%);
+            transition: width 0.08s linear;
+        }
+        .ps-bottom {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            font-size: 9.5px;
+            color: #cbd5e1;
+        }
+        .ps-wheels {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+        .ps-wdot {
+            padding: 1px 5px;
+            border-radius: 4px;
+            background: rgba(255, 255, 255, 0.10);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            color: #94a3b8;
+            font-weight: 800;
+            font-size: 8.5px;
+            transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+        }
+        .ps-wdot.done {
+            background: #16a34a;
+            border-color: #86efac;
+            color: #ffffff;
+        }
+
+        /* Bloque compacto Velocímetro + 12 LEDs de RPM + Testigos ABS/TCS/ESC */
+        .hud-speed-right {
+            pointer-events: none;
+            padding: 4px 9px 4px;
+            border-radius: 10px;
+            background: rgba(6, 12, 24, 0.76);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.40);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            display: flex;
+            flex-direction: column;
+            align-items: stretch;
+            gap: 2.5px;
+            width: 142px;
+            box-sizing: border-box;
+            font-family: ui-monospace, monospace;
+        }
+        .hud-rpm-leds {
+            display: grid;
+            grid-template-columns: repeat(12, 1fr);
+            gap: 2px;
+            height: 4.5px;
+        }
+        .hud-rpm-leds span {
+            border-radius: 2px;
+            background: rgba(255, 255, 255, 0.12);
+            transition: background 0.04s linear, box-shadow 0.04s linear;
+        }
+        .hud-rpm-leds span.on-g {
+            background: #22c55e;
+            box-shadow: 0 0 6px rgba(34, 197, 94, 0.75);
+        }
+        .hud-rpm-leds span.on-y {
+            background: #facc15;
+            box-shadow: 0 0 6px rgba(250, 204, 21, 0.80);
+        }
+        .hud-rpm-leds span.on-r {
+            background: #ef4444;
+            box-shadow: 0 0 8px rgba(239, 68, 68, 0.90);
+        }
+        .hud-rpm-leds.shift-flash span {
+            background: #38bdf8 !important;
+            box-shadow: 0 0 10px #38bdf8 !important;
+        }
+        .hud-rpm-track {
+            height: 2px;
+            border-radius: 99px;
+            background: rgba(255, 255, 255, 0.12);
+            overflow: hidden;
+        }
+        .hud-rpm-fill {
+            width: 8%;
+            height: 100%;
+            background: linear-gradient(90deg, #22c55e 0%, #facc15 65%, #ef4444 100%);
+            transition: width 0.05s linear;
+        }
+        .hud-speed-main {
+            display: flex;
+            align-items: baseline;
+            justify-content: flex-end;
+            gap: 7px;
+            line-height: 1.02;
+        }
+        .hud-assist-pills {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 3px;
+        }
+        .hud-pill {
+            flex: 1;
+            text-align: center;
+            font-size: 7.6px;
+            font-weight: 900;
+            letter-spacing: 0.5px;
+            padding: 1px 0;
+            border-radius: 4px;
+            color: rgba(148, 163, 184, 0.52);
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .hud-pill.lit-abs {
+            color: #0b1120;
+            background: #facc15;
+            border-color: #fef08a;
+            box-shadow: 0 0 8px rgba(250, 204, 21, 0.72);
+        }
+        .hud-pill.lit-tcs {
+            color: #0b1120;
+            background: #fb923c;
+            border-color: #fed7aa;
+            box-shadow: 0 0 8px rgba(251, 146, 60, 0.72);
+        }
+        .hud-pill.lit-esc {
+            color: #ffffff;
+            background: #ef4444;
+            border-color: #fecaca;
+            box-shadow: 0 0 8px rgba(239, 68, 68, 0.78);
+        }
+
+        /* Bloque compacto de Combustible + Compuesto y Vida de las 4 Gomas */
+        .hud-pit-status {
+            pointer-events: none;
+            width: 142px;
+            box-sizing: border-box;
+            padding: 4px 7px;
+            border-radius: 9px;
+            background: rgba(6, 12, 24, 0.74);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+        .hud-fuel-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 8.8px;
+            font-weight: 800;
+            color: #e2e8f0;
+        }
+        .hud-fuel-row.low-fuel { color: #facc15; }
+        .hud-fuel-row.empty-fuel { color: #f87171; }
+        .hud-fuel-track {
+            height: 3.5px;
+            border-radius: 99px;
+            background: rgba(255, 255, 255, 0.14);
+            overflow: hidden;
+        }
+        .hud-fuel-fill {
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, #38bdf8 0%, #22c55e 100%);
+            transition: width 0.12s linear;
+        }
+        .hud-tire-row {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .hud-comp-badge {
+            width: 17px;
+            height: 17px;
+            border-radius: 50%;
+            border: 2px solid #facc15;
+            background: rgba(15, 23, 42, 0.92);
+            color: #facc15;
+            font-size: 9.5px;
+            font-weight: 900;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: 0 0 auto;
+        }
+        .hud-tire-bars {
+            flex: 1;
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 3px;
+        }
+        .hud-tmini {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 1px;
+            font-size: 7px;
+            color: #94a3b8;
+            font-weight: 800;
+        }
+        .hud-tmini-track {
+            width: 100%;
+            height: 3.5px;
+            border-radius: 2px;
+            background: rgba(255, 255, 255, 0.14);
+            overflow: hidden;
+        }
+        .hud-tmini-fill {
+            width: 100%;
+            height: 100%;
+            background: #22c55e;
+            transition: width 0.15s linear;
+        }
+
+        /* Minimapa debajo de los tiempos */
+        .minimap-box {
+            position: static !important;
+            left: auto !important;
+            bottom: auto !important;
+            transform: none !important;
+            width: 76px !important;
+            height: 76px !important;
+            padding: 4px !important;
+            border-radius: 10px !important;
+            background: rgba(6, 12, 24, 0.56) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+        }
+        #minimapCanvas { width: 100%; height: 100%; display: block; }
+
+        /* Volante amplio para mayor recorrido y precisión */
+        .steer-joystick {
+            width: clamp(248px, 33vw, 310px) !important;
+        }
+
+        /* Botón compacto de Reversa (R) */
+        .btn-reverse {
+            width: 42px;
+            height: 42px;
+            border-radius: 10px;
+            border: 1.5px solid rgba(255, 255, 255, 0.30);
+            background: rgba(10, 16, 28, 0.72);
+            color: #e2e8f0;
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            font-size: 16px;
+            font-weight: 900;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            align-self: flex-end;
+            margin-bottom: 2px;
+            cursor: pointer;
+            pointer-events: auto;
+            touch-action: manipulation;
+            user-select: none;
+            -webkit-user-select: none;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.38);
+            transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+        }
+        .btn-reverse:active { transform: scale(0.92); }
+        .btn-reverse.active {
+            background: rgba(225, 29, 72, 0.92);
+            border-color: #fda4af;
+            color: #ffffff;
+            box-shadow: 0 0 14px rgba(244, 63, 94, 0.75);
+        }
+
+        /* Panel Barra Horizontal 1x4 de Física 4 Ruedas */
+        .surf-telem-panel {
+            position: static !important;
+            top: auto !important;
+            right: auto !important;
+            width: clamp(244px, 34vw, 304px);
+            box-sizing: border-box;
+            pointer-events: none;
+            padding: 3.5px 5px;
+            background: rgba(6, 12, 24, 0.60);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 8px;
+            font-family: ui-monospace, monospace;
+            font-size: 7.4px;
+            line-height: 1.14;
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+        }
+        .st-hdr {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 7.4px;
+            font-weight: 800;
+            color: #cbd5e1;
+            margin-bottom: 2.5px;
+            border-bottom: 1px solid rgba(255,255,255,0.12);
+            padding-bottom: 1.5px;
+        }
+        .st-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 3px;
+        }
+        .st-card {
+            background: rgba(15, 23, 42, 0.50);
+            border: 1px solid rgba(255,255,255,0.12);
+            border-radius: 5px;
+            padding: 2px 3px;
+            overflow: hidden;
+        }
+        .st-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1px;
+        }
+        .st-id { font-weight: 900; color: #f8fafc; font-size: 7.6px; }
+        .st-surf { padding: 0 2.5px; border-radius: 3px; font-weight: 900; font-size: 6.6px; color: #0b1120; background: #94a3b8; }
+        .st-row { display: flex; justify-content: space-between; color: #e2e8f0; font-size: 6.9px; white-space: nowrap; }
+        .st-force { color: #93c5fd; font-size: 6.3px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+        .st-bar-bg { height: 2.5px; border-radius: 2px; background: rgba(255,255,255,0.14); overflow: hidden; margin-top: 1.5px; }
+        .st-bar-fill { height: 100%; width: 0%; background: #f43f5e; transition: width 0.06s linear; }
+
+        /* Modales (Menú HUD, Pausa y Estrategia en Boxes) */
+        .gt-modal-backdrop {
+            position: fixed;
+            inset: 0;
+            z-index: 90;
+            background: rgba(3, 8, 18, 0.76);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+            overscroll-behavior: contain;
+        }
+        .gt-modal-backdrop.hidden { display: none !important; }
+        .gt-modal-card {
+            width: min(396px, 92vw);
+            max-height: 90dvh;
+            padding: 12px 14px;
+            border-radius: 12px;
+            background: #0d1b36;
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            overflow: hidden;
+        }
+        .gt-modal-body {
+            flex: 1 1 auto;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            touch-action: pan-y;
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+            padding-right: 4px;
+            -webkit-overflow-scrolling: touch;
+        }
+        .gt-modal-title {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            font-size: 13px;
+            font-weight: 900;
+            letter-spacing: 1px;
+            color: #ffffff;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+            padding-bottom: 6px;
+        }
+        .gt-close-x {
+            width: 28px;
+            height: 28px;
+            border-radius: 7px;
+            border: 1px solid rgba(255, 255, 255, 0.24);
+            background: rgba(255, 255, 255, 0.08);
+            color: #e2e8f0;
+            font-size: 13px;
+            font-weight: 900;
+            line-height: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .gt-close-x:active { transform: scale(0.92); }
+        .gt-modal-footer {
+            flex: 0 0 auto;
+            display: grid;
+            grid-template-columns: 1fr 1fr 1.15fr;
+            gap: 6px;
+            padding-top: 7px;
+            border-top: 1px solid rgba(255, 255, 255, 0.14);
+        }
+        .gt-modal-footer.two-col {
+            grid-template-columns: 1fr 1.4fr;
+        }
+        .gt-sec-lbl {
+            font-size: 9.8px;
+            font-weight: 800;
+            letter-spacing: 0.9px;
+            color: #93c5fd;
+            text-transform: uppercase;
+            margin-top: 2px;
+        }
+        .gt-opt-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            font-size: 12px;
+            color: #e2e8f0;
+        }
+        .gt-toggle-btn {
+            min-width: 72px;
+            height: 29px;
+            padding: 0 10px;
+            border-radius: 6px;
+            border: 1px solid rgba(255, 255, 255, 0.24);
+            background: rgba(255, 255, 255, 0.08);
+            color: #cbd5e1;
+            font-size: 10.5px;
+            font-weight: 800;
+            cursor: pointer;
+        }
+        .gt-toggle-btn:active { transform: scale(0.96); }
+        .gt-toggle-btn.on {
+            background: #16a34a;
+            border-color: #4ade80;
+            color: #ffffff;
+        }
+        .gt-toggle-btn.amber {
+            background: #ca8a04;
+            border-color: #fde047;
+            color: #0b1120;
+        }
+        .gt-grid-btns {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
+        }
+        .gt-grid-4 {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 5px;
+        }
+        .pit-choice-btn {
+            height: 40px;
+            padding: 2px 3px;
+            border-radius: 7px;
+            border: 1.5px solid rgba(255, 255, 255, 0.22);
+            background: rgba(255, 255, 255, 0.06);
+            color: #e2e8f0;
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            font-size: 10px;
+            font-weight: 900;
+            cursor: pointer;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            line-height: 1.12;
+        }
+        .pit-choice-btn small {
+            font-size: 7.4px;
+            font-weight: 700;
+            opacity: 0.80;
+        }
+        .pit-choice-btn.sel {
+            background: rgba(37, 99, 235, 0.85);
+            border-color: #93c5fd;
+            color: #ffffff;
+            box-shadow: 0 0 12px rgba(59, 130, 246, 0.55);
+        }
+        .pit-choice-btn.sel-soft {
+            background: rgba(185, 28, 28, 0.90);
+            border-color: #fca5a5;
+            color: #ffffff;
+        }
+        .pit-choice-btn.sel-med {
+            background: rgba(202, 138, 4, 0.92);
+            border-color: #fef08a;
+            color: #0b1120;
+        }
+        .pit-choice-btn.sel-hard {
+            background: rgba(226, 232, 240, 0.92);
+            border-color: #ffffff;
+            color: #0b1120;
+        }
+        .pit-meta-strip {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 5px 8px;
+            border-radius: 7px;
+            background: rgba(2, 6, 23, 0.55);
+            border: 1px solid rgba(255, 255, 255, 0.10);
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            font-size: 9.8px;
+            color: #cbd5e1;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="renderCanvas"></canvas>
+
+    <!-- 1. PANTALLA DE INICIO / CARGA -->
+    <div id="bootOverlay" class="gt-boot-blue">
+        <div class="gt-boot-title">GTsimulation</div>
+        <div class="gt-boot-bar-wrap"><div id="bootBarFill" class="gt-boot-bar-fill"></div></div>
+        <div class="gt-boot-meta">
+            <span id="bootStatus">Iniciando motor...</span>
+            <span id="bootPct" class="gt-boot-pct">6%</span>
+        </div>
+        <div id="bootTapPrompt" class="gt-boot-tap hidden">Toca La Pantalla Para Comenzar</div>
+    </div>
+
+    <!-- 2. PANTALLA DE SELECCIÓN DE CIRCUITOS -->
+    <div id="trackSelectOverlay" class="gt-track-select hidden">
+        <div class="gt-ts-header">Selección de Circuito</div>
+        <div class="gt-ts-card">
+            <div class="gt-ts-name">MONZIA</div>
+            <div class="gt-ts-sub">Autodromo di Monzia • 5.793 m • Calle de Boxes Activa</div>
+        </div>
+        <div class="gt-ts-actions">
+            <button type="button" id="btnBackToGarage" class="gt-btn-ghost">VOLVER</button>
+            <button type="button" id="btnStartTrack" class="gt-btn-primary">INICIAR</button>
+        </div>
+    </div>
+
+    <!-- 3. HUD MOTORSPORT PRO DENTRO DEL CIRCUITO -->
+    <div id="driveHud" class="hud-layer hidden">
+        <div class="hud-top-clean">
+            <!-- Arriba a la izquierda: MENÚ + Tiempos + Minimapa -->
+            <div class="hud-left-clean">
+                <button type="button" id="btnHudMenu" class="hud-btn">☰ MENÚ</button>
+                <div id="hudTimesBox" class="hud-times-box">
+                    <div id="lapTimeEl" class="hud-partial-time">00:00.0</div>
+                    <div class="hud-last-times">
+                        <div id="lastLap0">--:--.-</div>
+                        <div id="lastLap1">--:--.-</div>
+                        <div id="lastLap2">--:--.-</div>
+                    </div>
+                    <div id="bestLapEl" class="hud-best-time">--:--.-</div>
+                </div>
+                <div id="minimapBox" class="hud-panel minimap-box">
+                    <canvas id="minimapCanvas" width="84" height="84"></canvas>
+                </div>
+            </div>
+
+            <!-- Arriba a la derecha: Velocímetro -> Nafta/Gomas -> Barra 1x4 Física 4 Ruedas -->
+            <div class="hud-right-clean">
+                <div id="hudSpeedBox" class="hud-speed-right">
+                    <div id="rpmLeds" class="hud-rpm-leds">
+                        <span></span><span></span><span></span><span></span>
+                        <span></span><span></span><span></span><span></span>
+                        <span></span><span></span><span></span><span></span>
+                    </div>
+                    <div class="hud-rpm-track"><div id="rpmBarEl" class="hud-rpm-fill"></div></div>
+                    <div class="hud-speed-main">
+                        <div class="gear-box" id="gearEl">1</div>
+                        <div class="kmh-val" id="kmhEl">0</div>
+                        <div class="kmh-unit">KM/H</div>
+                    </div>
+                    <div class="hud-assist-pills">
+                        <span id="indAbs" class="hud-pill">ABS</span>
+                        <span id="indTcs" class="hud-pill">TCS</span>
+                        <span id="indEsc" class="hud-pill">ESC</span>
+                    </div>
+                </div>
+
+                <!-- Estado compacto de Combustible y Neumáticos Pirton (S/M/H) -->
+                <div id="hudPitStatusBox" class="hud-pit-status">
+                    <div id="hudFuelRow" class="hud-fuel-row">
+                        <span id="fuelLitersEl">NAFTA 96L</span>
+                        <span id="fuelLapsEl">~18v</span>
+                    </div>
+                    <div class="hud-fuel-track"><div id="fuelBarFill" class="hud-fuel-fill"></div></div>
+                    <div class="hud-tire-row">
+                        <span id="tireCompBadge" class="hud-comp-badge">M</span>
+                        <div class="hud-tire-bars">
+                            <div class="hud-tmini"><span>FL</span><div class="hud-tmini-track"><div id="tireLife0" class="hud-tmini-fill"></div></div></div>
+                            <div class="hud-tmini"><span>FR</span><div class="hud-tmini-track"><div id="tireLife1" class="hud-tmini-fill"></div></div></div>
+                            <div class="hud-tmini"><span>RL</span><div class="hud-tmini-track"><div id="tireLife2" class="hud-tmini-fill"></div></div></div>
+                            <div class="hud-tmini"><span>RR</span><div class="hud-tmini-track"><div id="tireLife3" class="hud-tmini-fill"></div></div></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Barra horizontal 1x4 de física en las 4 ruedas (activable ON/OFF) -->
+                <div id="surfTelemPanel" class="hud-panel surf-telem-panel hidden">
+                    <div class="st-hdr">
+                        <span>FÍSICA 4 RUEDAS</span>
+                        <span id="stSummaryEl" style="color:#4ade80">ASFALTO</span>
+                    </div>
+                    <div class="st-grid">
+                        <div class="st-card">
+                            <div class="st-top"><span class="st-id">FL</span><span id="tsSurf0" class="st-surf">ASF</span></div>
+                            <div class="st-row"><span id="tsGrip0">G:100</span><span id="tsLoss0">P:0</span></div>
+                            <div class="st-row"><span id="tsSpd0">0</span><span id="tsSusp0">S:31</span></div>
+                            <div id="tsForce0" class="st-force">+0.0/+0.0</div>
+                            <div class="st-bar-bg"><div id="tsLossBar0" class="st-bar-fill"></div></div>
+                        </div>
+                        <div class="st-card">
+                            <div class="st-top"><span class="st-id">FR</span><span id="tsSurf1" class="st-surf">ASF</span></div>
+                            <div class="st-row"><span id="tsGrip1">G:100</span><span id="tsLoss1">P:0</span></div>
+                            <div class="st-row"><span id="tsSpd1">0</span><span id="tsSusp1">S:31</span></div>
+                            <div id="tsForce1" class="st-force">+0.0/+0.0</div>
+                            <div class="st-bar-bg"><div id="tsLossBar1" class="st-bar-fill"></div></div>
+                        </div>
+                        <div class="st-card">
+                            <div class="st-top"><span class="st-id">RL</span><span id="tsSurf2" class="st-surf">ASF</span></div>
+                            <div class="st-row"><span id="tsGrip2">G:100</span><span id="tsLoss2">P:0</span></div>
+                            <div class="st-row"><span id="tsSpd2">0</span><span id="tsSusp2">S:31</span></div>
+                            <div id="tsForce2" class="st-force">+0.0/+0.0</div>
+                            <div class="st-bar-bg"><div id="tsLossBar2" class="st-bar-fill"></div></div>
+                        </div>
+                        <div class="st-card">
+                            <div class="st-top"><span class="st-id">RR</span><span id="tsSurf3" class="st-surf">ASF</span></div>
+                            <div class="st-row"><span id="tsGrip3">G:100</span><span id="tsLoss3">P:0</span></div>
+                            <div class="st-row"><span id="tsSpd3">0</span><span id="tsSusp3">S:31</span></div>
+                            <div id="tsForce3" class="st-force">+0.0/+0.0</div>
+                            <div class="st-bar-bg"><div id="tsLossBar3" class="st-bar-fill"></div></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Arriba en el centro: Cámaras + Pausa + Banner Boxes / Alerta Frenado + Tarjeta Parada en Vivo -->
+        <div class="hud-center-clean">
+            <div class="hud-center-btns">
+                <button type="button" id="btnCam" class="hud-btn">🎥 PRO</button>
+                <button type="button" id="btnPause" class="hud-btn">❚❚ PAUSA</button>
+            </div>
+            <div id="pitBannerEl" class="hud-pit-banner hidden">
+                <span id="pitBannerMain">LIMITADOR 80 KM/H</span>
+                <span id="pitBannerSub" class="hud-pit-sub">BOX 45m</span>
+            </div>
+            <div id="brakeAlertEl" class="hud-brake-alert hidden">
+                <span id="brakeAlertText">PREPARAR</span>
+                <span id="brakeAlertGear" class="hud-brake-gear">2</span>
+            </div>
+            <div id="pitServiceCard" class="pit-service-card hidden">
+                <div class="ps-top">
+                    <span id="pitServicePhaseEl">CAMBIANDO GOMAS...</span>
+                    <span id="pitServiceTimeEl" class="ps-time">3.2 s</span>
+                </div>
+                <div class="ps-bar-bg"><div id="pitServiceFillEl" class="ps-bar-fill"></div></div>
+                <div class="ps-bottom">
+                    <div class="ps-wheels">
+                        <span id="pitWheelDot0" class="ps-wdot">FL</span>
+                        <span id="pitWheelDot1" class="ps-wdot">FR</span>
+                        <span id="pitWheelDot2" class="ps-wdot">RL</span>
+                        <span id="pitWheelDot3" class="ps-wdot">RR</span>
+                    </div>
+                    <span id="pitServiceFuelEl">NAFTA: 96.0 L</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- MENÚ HUD (ON/OFF de paneles en pantalla) -->
+        <div id="hudMenuModal" class="gt-modal-backdrop hidden">
+            <div class="gt-modal-card">
+                <div class="gt-modal-title">
+                    <span>MENÚ HUD</span>
+                    <button type="button" id="btnCloseHudMenu" class="gt-close-x" aria-label="Cerrar">✕</button>
+                </div>
+                <div class="gt-modal-body">
+                    <div class="gt-opt-row">
+                        <span>Física en las ruedas</span>
+                        <button type="button" id="btnTogWheels" class="gt-toggle-btn">OFF</button>
+                    </div>
+                    <div class="gt-opt-row">
+                        <span>Velocidad y cambio</span>
+                        <button type="button" id="btnTogSpeed" class="gt-toggle-btn on">ON</button>
+                    </div>
+                    <div class="gt-opt-row">
+                        <span>Nafta y neumáticos</span>
+                        <button type="button" id="btnTogPitHud" class="gt-toggle-btn on">ON</button>
+                    </div>
+                    <div class="gt-opt-row">
+                        <span>Miniatura del circuito</span>
+                        <button type="button" id="btnTogMap" class="gt-toggle-btn on">ON</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- MENÚ INTERACTIVO DE PARADA EN BOXES (GOMAS PIRTON S/M/H + NAFTA + PESO DINÁMICO) -->
+        <div id="pitStopModal" class="gt-modal-backdrop hidden">
+            <div class="gt-modal-card">
+                <div class="gt-modal-title">
+                    <span>PARADA EN BOXES</span>
+                    <span id="pitModalFuelInfo" style="font-size:10.5px;color:#fde047;font-family:ui-monospace,monospace;">96 / 96 L</span>
+                </div>
+                <div class="gt-modal-body">
+                    <div class="pit-meta-strip">
+                        <span>VIDA ACTUAL</span>
+                        <span id="pitModalWearSummary">FL 100% • FR 100% • RL 100% • RR 100%</span>
+                    </div>
+
+                    <div class="gt-sec-lbl">Neumáticos Pirton (Juego Nuevo)</div>
+                    <div class="gt-grid-4">
+                        <button type="button" id="btnPitCompKeep" class="pit-choice-btn"><span>NO</span><small>MANTENER</small></button>
+                        <button type="button" id="btnPitCompSoft" class="pit-choice-btn"><span>S BLANDA</span><small>+8% GRIP</small></button>
+                        <button type="button" id="btnPitCompMed" class="pit-choice-btn sel-med"><span>M MEDIA</span><small>EQUILIBRIO</small></button>
+                        <button type="button" id="btnPitCompHard" class="pit-choice-btn"><span>H DURA</span><small>DURACIÓN</small></button>
+                    </div>
+
+                    <div class="gt-sec-lbl">Carga de Combustible</div>
+                    <div class="gt-grid-4">
+                        <button type="button" id="btnPitFuel0" class="pit-choice-btn"><span>0 L</span><small>NO CARGAR</small></button>
+                        <button type="button" id="btnPitFuel25" class="pit-choice-btn"><span>+25%</span><small>CORTO</small></button>
+                        <button type="button" id="btnPitFuel50" class="pit-choice-btn"><span>+50%</span><small>MEDIO</small></button>
+                        <button type="button" id="btnPitFuelFull" class="pit-choice-btn sel"><span>100%</span><small>LLENO</small></button>
+                    </div>
+
+                    <div class="pit-meta-strip">
+                        <span id="pitModalMassInfo">PESO: 1170 kg</span>
+                        <span id="pitModalEstTime" style="color:#4ade80;font-weight:900;">3.6 s • 96 L</span>
+                    </div>
+                </div>
+                <div class="gt-modal-footer two-col">
+                    <button type="button" id="btnPitCancel" class="gt-toggle-btn">SALIR</button>
+                    <button type="button" id="btnPitConfirm" class="gt-toggle-btn on">CONFIRMAR PARADA</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- MENÚ DE PAUSA -->
+        <div id="pauseModal" class="gt-modal-backdrop hidden">
+            <div class="gt-modal-card">
+                <div class="gt-modal-title">
+                    <span>PAUSA</span>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <span style="font-size:9.5px;color:#93c5fd;font-weight:700;">DESLIZÁ ▾</span>
+                        <button type="button" id="btnClosePauseX" class="gt-close-x" aria-label="Reanudar">✕</button>
+                    </div>
+                </div>
+
+                <div class="gt-modal-body">
+                    <div class="gt-sec-lbl">Estrategia y Boxes</div>
+                    <div class="gt-opt-row">
+                        <span>Desgaste y consumo</span>
+                        <button type="button" id="btnWearMult" class="gt-toggle-btn on">x1</button>
+                    </div>
+                    <div class="gt-opt-row">
+                        <span>Acceso rápido a boxes</span>
+                        <button type="button" id="btnTeleportPit" class="gt-toggle-btn amber">IR A BOXES</button>
+                    </div>
+
+                    <div class="gt-sec-lbl">Caja de cambio</div>
+                    <div class="gt-opt-row">
+                        <span>Transmisión</span>
+                        <button type="button" id="btnPauseTrans" class="gt-toggle-btn on">AT</button>
+                    </div>
+
+                    <div class="gt-sec-lbl">Opciones de sonido</div>
+                    <div class="gt-opt-row"><span>Sonido</span><button type="button" id="btnPauseSound" class="gt-toggle-btn on">ON</button></div>
+                    <div class="gt-opt-row"><span>Efectos</span><button type="button" id="btnPauseEffects" class="gt-toggle-btn on">ON</button></div>
+                    <div class="gt-opt-row"><span>Música</span><button type="button" id="btnPauseMusic" class="gt-toggle-btn on">ON</button></div>
+                    <div class="gt-opt-row"><span>Vibración</span><button type="button" id="btnPauseVib" class="gt-toggle-btn on">ON</button></div>
+
+                    <div class="gt-sec-lbl">Ayudas IA y al conductor</div>
+                    <div class="gt-grid-btns">
+                        <button type="button" id="btnAbs" class="gt-toggle-btn on">ABS: ON</button>
+                        <button type="button" id="btnTcs" class="gt-toggle-btn on">TCS: 20%</button>
+                        <button type="button" id="btnAsm" class="gt-toggle-btn on">ESC: 20%</button>
+                    </div>
+                    <div class="gt-opt-row"><span>Trazada IA</span><button type="button" id="btnRacingLine" class="gt-toggle-btn on">ON</button></div>
+                    <div class="gt-opt-row"><span>Guía IA</span><button type="button" id="btnAiGuide" class="gt-toggle-btn">OFF</button></div>
+                </div>
+
+                <div class="gt-modal-footer">
+                    <button type="button" id="btnResetRace" class="gt-toggle-btn">↺ REINICIAR</button>
+                    <button type="button" id="btnPauseGarage" class="gt-toggle-btn">GARAJE</button>
+                    <button type="button" id="btnResumeRace" class="gt-toggle-btn on">REANUDAR</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="diagError" class="s1-error hidden"></div>
+
+        <!-- Controles Táctiles Analógicos (IDs exactos de TouchControls.js + Botón R) -->
+        <div class="touch-controls">
+            <div class="ctrl-left">
+                <div id="steerJoystick" class="steer-joystick">
+                    <div class="steer-center-mark"></div>
+                    <div id="steerKnob" class="steer-knob">
+                        <svg viewBox="0 0 64 64" class="steer-wheel-svg">
+                            <circle cx="32" cy="32" r="25" fill="none" stroke="currentColor" stroke-width="6"/>
+                            <circle cx="32" cy="32" r="7" fill="currentColor"/>
+                            <line x1="7" y1="32" x2="25" y2="32" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+                            <line x1="39" y1="32" x2="57" y2="32" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+                            <line x1="32" y1="39" x2="32" y2="57" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+                            <rect x="29" y="4" width="6" height="6" rx="1.5" fill="#e11d48"/>
+                        </svg>
+                    </div>
+                </div>
+            </div>
+
+            <div class="ctrl-right">
+                <div id="mtPaddles" class="mt-paddles hidden">
+                    <div id="btnShiftUp" class="btn-shift">+</div>
+                    <div id="btnShiftDown" class="btn-shift">−</div>
+                </div>
+                <button type="button" id="btnReverse" class="btn-reverse" aria-label="Reversa">R</button>
+                <div id="btnBrake" class="pedal-slider pedal-brake">
+                    <div id="brakeFillEl" class="pedal-fill-bar brake-fill-bar"></div>
+                    <div class="pedal-ticks"><span></span><span></span><span></span></div>
+                    <div class="pedal-meta"><span id="brakePctEl" class="pedal-pct">0%</span><span class="pedal-lbl">FRENO</span></div>
+                </div>
+                <div id="btnGas" class="pedal-slider pedal-gas">
+                    <div id="gasFillEl" class="pedal-fill-bar gas-fill-bar"></div>
+                    <div class="pedal-ticks"><span></span><span></span><span></span></div>
+                    <div class="pedal-meta"><span id="gasPctEl" class="pedal-pct">0%</span><span class="pedal-lbl">GAS</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        window.GT = window.GT || {};
+        window.__gtBootError = function (msg) {
+            var st = document.getElementById("bootStatus");
+            var er = document.getElementById("diagError");
+            if (st) { st.textContent = "ERROR: " + msg; st.style.color = "#f87171"; }
+            if (er) { er.textContent = msg; er.classList.remove("hidden"); }
+            console.error("[GTsimulation Boot]", msg);
+        };
+        window.addEventListener("error", function (ev) {
+            var src = ev.filename ? (" (" + ev.filename.split("/").pop() + ":" + ev.lineno + ")") : "";
+            window.__gtBootError((ev.message || "Error de script") + src);
+        });
+        window.addEventListener("unhandledrejection", function (ev) {
+            var r = ev.reason;
+            window.__gtBootError(r && r.message ? r.message : String(r));
+        });
+    </script>
+
+    <!-- Motor 3D Babylon.js + Loaders -->
+    <script src="https://cdn.babylonjs.com/babylon.js" onerror="__gtBootError('No se pudo cargar Babylon.js')"></script>
+    <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js" onerror="__gtBootError('No se pudo cargar Babylon Loaders')"></script>
+
+    <!-- 1. Núcleo y Gráficos -->
+    <script src="src/core/EventBus.js" onerror="__gtBootError('Falta src/core/EventBus.js')"></script>
+    <script src="src/core/StateStore.js" onerror="__gtBootError('Falta src/core/StateStore.js')"></script>
+    <script src="src/graphics/GraphicsManager.js" onerror="__gtBootError('Falta src/graphics/GraphicsManager.js')"></script>
+
+    <!-- 2. Física Rapier3D + Superficies Físicas + Pacejka + Vehículo -->
+    <script src="src/physics/RapierWorld.js" onerror="__gtBootError('Falta src/physics/RapierWorld.js')"></script>
+    <script src="src/physics/SurfacePhysics.js" onerror="__gtBootError('Falta src/physics/SurfacePhysics.js')"></script>
+    <script src="src/physics/TireModel.js" onerror="__gtBootError('Falta src/physics/TireModel.js')"></script>
+    <script src="src/physics/VehiclePhysics.js" onerror="__gtBootError('Falta src/physics/VehiclePhysics.js')"></script>
+
+    <!-- 3. Sistema Independiente de Vehículos -->
+    <script src="src/vehicles/VehicleSpecSchema.js" onerror="__gtBootError('Falta src/vehicles/VehicleSpecSchema.js')"></script>
+    <script src="data/vehicles/ferrari_f40.js" onerror="__gtBootError('Falta data/vehicles/ferrari_f40.js')"></script>
+    <script src="data/vehicles/aston_vantage_gte.js" onerror="__gtBootError('Falta data/vehicles/aston_vantage_gte.js')"></script>
+    <script src="data/vehicles/registry.js" onerror="__gtBootError('Falta data/vehicles/registry.js')"></script>
+    <script src="src/vehicles/VehicleManager.js" onerror="__gtBootError('Falta src/vehicles/VehicleManager.js')"></script>
+
+    <!-- 4. IA Autónoma, Sistema Modular de Boxes y Circuitos -->
+    <script src="src/ai/RacingLineOptimizer.js" onerror="__gtBootError('Falta src/ai/RacingLineOptimizer.js')"></script>
+    <script src="src/ai/TrackSurfaceAI.js" onerror="__gtBootError('Falta src/ai/TrackSurfaceAI.js')"></script>
+    <script src="data/tracks/monza_gp.js" onerror="__gtBootError('Falta data/tracks/monza_gp.js')"></script>
+    <script src="data/tracks/registry.js" onerror="__gtBootError('Falta data/tracks/registry.js')"></script>
+    <script src="src/pitstop/PitLaneBuilder.js" onerror="__gtBootError('Falta src/pitstop/PitLaneBuilder.js')"></script>
+    <script src="src/pitstop/PitPropsManager.js" onerror="__gtBootError('Falta src/pitstop/PitPropsManager.js')"></script>
+    <script src="src/tracks/TrackManager.js" onerror="__gtBootError('Falta src/tracks/TrackManager.js')"></script>
+
+    <!-- 5. Audio, Controles, Cámaras, Cabina 2D y Garaje -->
+    <script src="src/audio/AudioEngine.js" onerror="__gtBootError('Falta src/audio/AudioEngine.js')"></script>
+    <script src="src/input/TouchControls.js" onerror="__gtBootError('Falta src/input/TouchControls.js')"></script>
+    <script src="src/camera/CameraManager.js" onerror="__gtBootError('Falta src/camera/CameraManager.js')"></script>
+    <script src="src/ui/CockpitOverlay2D.js" onerror="__gtBootError('Falta src/ui/CockpitOverlay2D.js')"></script>
+    <script src="src/ui/VehicleShowroom.js" onerror="__gtBootError('Falta src/ui/VehicleShowroom.js')"></script>
+
+    <!-- 6. Orquestador Central -->
+    <script src="src/core/SimEngine.js" onerror="__gtBootError('Falta src/core/SimEngine.js')"></script>
+    <script src="src/main.js" onerror="__gtBootError('Falta src/main.js')"></script>
+</body>
+</html>
