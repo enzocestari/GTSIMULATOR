@@ -1209,10 +1209,11 @@
                     const offFrac = offroadWheels * 0.25;
                     const offSpd = clamp(absMs / 28.0, 0.0, 1.0);
                     const slideBoost = 1.0 + offroadSlideMax * 0.72;
-                    this._safeSet(this.grassLowGain.gain, clamp(offFrac * offSpd * 0.22 * slideBoost, 0.0, 0.28), 0.05);
-                    this._safeSet(this.grassLowFilter.frequency, 175 + offSpd * 115 + gravelRatio * 80, 0.06);
-                    this._safeSet(this.grassMidGain.gain, clamp(offFrac * offSpd * 0.145 * slideBoost, 0.0, 0.21), 0.05);
-                    this._safeSet(this.grassMidFilter.frequency, 520 + offSpd * 290 + gravelRatio * 240, 0.06);
+                    const gravelBoost = 1.0 + gravelRatio * 0.52;
+                    this._safeSet(this.grassLowGain.gain, clamp(offFrac * offSpd * 0.22 * slideBoost * gravelBoost, 0.0, 0.34), 0.05);
+                    this._safeSet(this.grassLowFilter.frequency, 175 + offSpd * 115 + gravelRatio * 95, 0.06);
+                    this._safeSet(this.grassMidGain.gain, clamp(offFrac * offSpd * 0.145 * slideBoost * (1.0 + gravelRatio * 0.75), 0.0, 0.28), 0.05);
+                    this._safeSet(this.grassMidFilter.frequency, 520 + offSpd * 290 + gravelRatio * 340, 0.06);
                 } else {
                     this._safeSet(this.grassLowGain.gain, 0.0, 0.06);
                     this._safeSet(this.grassMidGain.gain, 0.0, 0.06);

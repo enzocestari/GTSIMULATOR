@@ -154,6 +154,8 @@
             this._playerStartDist = 0;
             this._started = false;
             this._avoidLat = 0;
+            this._gridLat = 2.25;
+            this._latVel = 0;
 
             // Tren motriz + cubiertas + suspensión 2-DOF
             this._gear = 1;
@@ -672,18 +674,20 @@
             this._smokeCursor = (this._smokeCursor + 1) % this._smokePool.length;
             const sinH = Math.sin(this.heading);
             const cosH = Math.cos(this.heading);
-            const lx = side * 0.80;
-            const lz = -1.28;
+            const lx = side * 0.78;
+            const lz = -1.32;
             const wx = this.x + lx * cosH + lz * sinH;
             const wz = this.z - lx * sinH + lz * cosH;
-            slot.mesh.position.set(wx, this.y + 0.16, wz);
-            const s0 = 0.48 + intensity * 0.35;
+            slot.mesh.position.set(wx, this.y + 0.12, wz);
+            const s0 = 0.34 + intensity * 0.24;
             slot.mesh.scaling.set(s0, s0, s0);
+            slot.baseAlpha = clamp(intensity * 0.38, 0.12, 0.38);
+            slot.mesh.visibility = slot.baseAlpha;
             slot.mesh.isVisible = this._isVisible;
-            slot.vx = sinH * (this.speedMs * 0.18) + (Math.random() - 0.5) * 0.6;
-            slot.vy = 0.75 + Math.random() * 0.45;
-            slot.vz = cosH * (this.speedMs * 0.18) + (Math.random() - 0.5) * 0.6;
-            slot.maxLife = 0.42 + intensity * 0.25;
+            slot.vx = sinH * (this.speedMs * 0.12) + (Math.random() - 0.5) * 0.45;
+            slot.vy = 0.55 + Math.random() * 0.35;
+            slot.vz = cosH * (this.speedMs * 0.12) + (Math.random() - 0.5) * 0.45;
+            slot.maxLife = 0.38 + intensity * 0.22;
             slot.life = slot.maxLife;
         }
 
@@ -701,9 +705,9 @@
                 s.mesh.position.x += s.vx * dt;
                 s.mesh.position.y += s.vy * dt;
                 s.mesh.position.z += s.vz * dt;
-                const sc = 0.55 + prog * 1.45;
+                const sc = 0.38 + prog * 1.05;
                 s.mesh.scaling.set(sc, sc, sc);
-                s.mesh.visibility = clamp((1.0 - prog) * 0.78, 0, 0.78);
+                s.mesh.visibility = clamp((1.0 - prog) * (s.baseAlpha || 0.32), 0, 0.40);
             }
         }
 
@@ -786,6 +790,8 @@
             // Posiciona al rival 11.0 m por delante en el cajón derecho de la grilla (visible al instante frente a tu auto)
             this.dist = ((baseDist + 11.0) % tl + tl) % tl;
             this.lat = 2.25;
+            this._gridLat = 2.25;
+            this._latVel = 0;
             this._avoidLat = 0;
             this.speedMs = 0;
             this.speedKmh = 0;
@@ -859,11 +865,17 @@
         _estimateSignedCurvature(distM) {
             const ahead = this._sampleTrackAt(distM + 14.0);
             const behind = this._sampleTrackAt(distM - 14.0);
-            const t1x = behind.s0.flatTan.x, t1z = behind.s0.flatTan.z;
-            const t2x = ahead.s0.flatTan.x,  t2z = ahead.s0.flatTan.z;
-            const dot = clamp(t1x * t2x + t1z * t2z, -1, 1);
+            const t1x = behind.s0.flatTan.x + (behind.s1.flatTan.x - behind.s0.flatTan.x) * behind.fr;
+            const t1z = behind.s0.flatTan.z + (behind.s1.flatTan.z - behind.s0.flatTan.z) * behind.fr;
+            const t2x = ahead.s0.flatTan.x + (ahead.s1.flatTan.x - ahead.s0.flatTan.x) * ahead.fr;
+            const t2z = ahead.s0.flatTan.z + (ahead.s1.flatTan.z - ahead.s0.flatTan.z) * ahead.fr;
+            const l1 = Math.hypot(t1x, t1z) || 1;
+            const l2 = Math.hypot(t2x, t2z) || 1;
+            const u1x = t1x / l1, u1z = t1z / l1;
+            const u2x = t2x / l2, u2z = t2z / l2;
+            const dot = clamp(u1x * u2x + u1z * u2z, -1, 1);
             const ang = Math.acos(dot);
-            const cross = t1x * t2z - t1z * t2x; // <0: giro a derecha (+1), >0: giro a izquierda (-1)
+            const cross = u1x * u2z - u1z * u2x; // <0: giro a derecha (+1), >0: giro a izquierda (-1)
             const sign = cross < 0 ? 1 : -1;
             return sign * (ang / 28.0);
         }
@@ -880,33 +892,38 @@
             const hw = s0.halfW + (s1.halfW - s0.halfW) * fr;
             const bk = s0.bankRad + (s1.bankRad - s0.bankRad) * fr;
             const sl = s0.slopeRad + (s1.slopeRad - s0.slopeRad) * fr;
-            const rx = s0.right.x;
-            const rz = s0.right.z;
+            let rx = s0.right.x + (s1.right.x - s0.right.x) * fr;
+            let rz = s0.right.z + (s1.right.z - s0.right.z) * fr;
+            const rLen = Math.hypot(rx, rz) || 1;
+            rx /= rLen; rz /= rLen;
+
+            let tx = s0.flatTan.x + (s1.flatTan.x - s0.flatTan.x) * fr;
+            let tz = s0.flatTan.z + (s1.flatTan.z - s0.flatTan.z) * fr;
+            const tLen = Math.hypot(tx, tz) || 1;
+            tx /= tLen; tz /= tLen;
 
             this.x = cx + rx * this.lat;
             this.z = cz + rz * this.lat;
             const baseRoadY = cy + Math.sin(bk) * clamp(this.lat, -hw, hw);
 
-            // Heading sigue la tangente hacia un punto adelantado dinámico
-            const lookDist = Math.max(8.5, this.speedMs * 0.34);
-            const look = this._sampleTrackAt(this.dist + lookDist);
-            const lx = look.s0.pos.x + look.s0.right.x * this.lat;
-            const lz = look.s0.pos.z + look.s0.right.z * this.lat;
-            const targetH = Math.atan2(lx - this.x, lz - this.z);
-            const prevH = this.heading;
-            this.heading = snapHeading ? targetH : lerpAngle(this.heading, targetH, clamp(dt * 10.5, 0, 1));
+            // Heading 100% continuo: tangente interpolada de pista + ángulo suave por velocidad lateral real (sin saltos discretos!)
+            const trackHeading = Math.atan2(tx, tz);
+            const laneHeadingOff = (this.speedMs > 1.2)
+                ? clamp(Math.atan2(this._latVel, Math.max(6.5, this.speedMs)), -0.26, 0.26)
+                : 0;
+            const targetH = trackHeading + laneHeadingOff;
+            this.heading = snapHeading ? trackHeading : lerpAngle(this.heading, targetH, clamp(dt * 12.0, 0, 1));
 
             // Curvatura y aceleración lateral real (G laterales para rolido, ángulo de deriva y dirección real)
             const kappa = this._estimateSignedCurvature(this.dist);
             const rawLatG = clamp((this.speedMs * this.speedMs * kappa) / 9.81, -2.1, 2.1);
             this._latG += (rawLatG - this._latG) * clamp(dt * 9.5, 0, 1);
 
-            // Ángulo geométrico Ackermann + corrección suave hacia el punto adelantado
-            let hDelta = ((targetH - prevH + Math.PI) % (Math.PI * 2)) - Math.PI;
-            if (hDelta < -Math.PI) hDelta += Math.PI * 2;
+            // Dirección delantera limpia Ackermann + ángulo real de cambio de carril (en 0 km/h las ruedas quedan rectas!)
+            const rollMask = clamp((this.speedMs - 0.5) / 2.5, 0, 1);
             const ackermannSteer = Math.atan(p.wheelbaseM * kappa);
-            const targetSteer = clamp(ackermannSteer * 1.15 + hDelta * 1.35, -0.44, 0.44);
-            this.steerAngle = snapHeading ? 0 : (this.steerAngle + (targetSteer - this.steerAngle) * clamp(dt * 11.0, 0, 1));
+            const targetSteer = clamp((ackermannSteer * 1.15 + laneHeadingOff * 0.90) * rollMask, -0.44, 0.44);
+            this.steerAngle = snapHeading ? 0 : (this.steerAngle + (targetSteer - this.steerAngle) * clamp(dt * 10.0, 0, 1));
 
             // Sutil ángulo de deriva (slip angle) al doblar fuerte — evita el efecto "auto sobre rieles"
             const gripSoft = clamp(1.35 / Math.max(0.9, p.muRear), 0.72, 1.25);
@@ -969,9 +986,10 @@
                 this._shadowMesh.rotation.x = -this._bodyPitch * 0.85;
             }
 
-            // Giro independiente delantero/trasero (las ruedas traseras patinan más rápido al largar fuerte o salir de horquillas!)
+            // Giro independiente delantero/trasero continuo (sin saltos bruscos de velocidad angular!)
             const fOmega = this.speedMs / p.rFront;
-            const rOmega = (this.speedMs / p.rRear) * (1.0 + this._rearSlipRatio * 1.55) + (this._rearSlipRatio > 0.08 && this.speedMs < 5.0 ? this._rearSlipRatio * 16.0 : 0);
+            const slipSpinBoost = this._rearSlipRatio * 1.40 * clamp(this.speedMs / 3.5, 0, 1);
+            const rOmega = (this.speedMs / p.rRear) * (1.0 + slipSpinBoost);
             this.frontSpinRad = (this.frontSpinRad + fOmega * dt) % (Math.PI * 200);
             this.rearSpinRad  = (this.rearSpinRad  + rOmega * dt) % (Math.PI * 200);
 
@@ -1035,15 +1053,15 @@
                 this._brakeMats[i].emissiveIntensity = brkGlow;
             }
 
-            // Humo ligero de cubiertas al largar fuerte o bloquear frenos
+            // Humo sutil de cubiertas solo cuando patina de verdad en aceleración o bloqueo fuerte
             this._smokeCooldown = Math.max(0, this._smokeCooldown - dt);
-            const wantLaunchSmoke = this._rearSlipRatio > 0.14 && this.speedMs > 1.2 && this.speedMs < 36.0;
-            const wantBrakeSmoke  = this.brakeIntensity > 0.82 && this.speedMs > 28.0;
+            const wantLaunchSmoke = this._rearSlipRatio > 0.19 && this.speedMs > 3.5 && this.speedMs < 34.0;
+            const wantBrakeSmoke  = this.brakeIntensity > 0.84 && this.speedMs > 28.0;
             if ((wantLaunchSmoke || wantBrakeSmoke) && this._smokeCooldown <= 0) {
-                const intensity = wantLaunchSmoke ? clamp(this._rearSlipRatio * 2.2, 0.25, 1.0) : clamp(this.brakeIntensity, 0.3, 0.9);
+                const intensity = wantLaunchSmoke ? clamp(this._rearSlipRatio * 2.0, 0.25, 0.90) : clamp(this.brakeIntensity, 0.3, 0.85);
                 this._spawnSmokePuff(-1, intensity);
                 this._spawnSmokePuff(1, intensity);
-                this._smokeCooldown = 0.095;
+                this._smokeCooldown = 0.11;
             }
             this._updateSmokePool(dt);
         }
@@ -1241,35 +1259,48 @@
                 this.lap++;
             }
 
-            // 4. Trazada lateral + evasión limpia respecto al auto del jugador
-            const { s0 } = this._sampleTrackAt(this.dist + 14);
-            const hw = s0.halfW || 6.2;
+            // 4. Trazada lateral cinemática real (nunca se desliza de costado estando parado en la grilla!)
+            const latSample = this._sampleTrackAt(this.dist + Math.max(10, this.speedMs * 0.45));
+            const sLat0 = latSample.s0, sLat1 = latSample.s1, sLatFr = latSample.fr;
+            const hw = (sLat0.halfW || 6.2) + ((sLat1.halfW || 6.2) - (sLat0.halfW || 6.2)) * sLatFr;
             const maxLat = Math.max(2.0, hw - 1.55);
-            let targetLat = clamp((s0.racingLat || 0) * preset.lineFactor, -maxLat, maxLat);
+            const raceLineLat = ((sLat0.racingLat || 0) + ((sLat1.racingLat || 0) - (sLat0.racingLat || 0)) * sLatFr) * preset.lineFactor;
+
+            // Durante la largada mantiene su carril recto de grilla y se incorpora progresivamente a la trazada al ganar velocidad
+            const lineBlend = clamp((this._launchElapsed - 0.55) / 2.2, 0, 1) * clamp((this.speedMs - 6.0) / 22.0, 0, 1);
+            let targetLat = clamp(this._gridLat + (raceLineLat - this._gridLat) * lineBlend, -maxLat, maxLat);
 
             const pInfo = tm.getClosestInfo(veh.x, veh.z);
-            if (pInfo) {
+            if (pInfo && this.speedMs > 8.5) {
                 let dAlong = this.dist - pInfo.dist;
                 if (dAlong > tl * 0.5) dAlong -= tl;
                 if (dAlong < -tl * 0.5) dAlong += tl;
 
-                if (Math.abs(dAlong) < 18.0) {
+                if (Math.abs(dAlong) < 13.5) {
                     const pLat = pInfo.signedLateral || 0;
                     const latDiff = this.lat - pLat;
-                    if (Math.abs(latDiff) < 3.4) {
+                    if (Math.abs(latDiff) < 3.2) {
                         const pushDir = latDiff >= 0 ? 1 : -1;
-                        let sideTarget = pLat + pushDir * 3.4;
+                        let sideTarget = pLat + pushDir * 3.2;
                         if (Math.abs(sideTarget) > maxLat) {
-                            sideTarget = pLat - pushDir * 3.4;
+                            sideTarget = pLat - pushDir * 3.2;
                         }
-                        this._avoidLat += (clamp(sideTarget - targetLat, -4.5, 4.5) - this._avoidLat) * clamp(d * 5.0, 0, 1);
+                        this._avoidLat += (clamp(sideTarget - targetLat, -4.0, 4.0) - this._avoidLat) * clamp(d * 4.5, 0, 1);
                     }
                 } else {
                     this._avoidLat += (0 - this._avoidLat) * clamp(d * 2.5, 0, 1);
                 }
+            } else {
+                this._avoidLat += (0 - this._avoidLat) * clamp(d * 4.0, 0, 1);
             }
             targetLat = clamp(targetLat + this._avoidLat, -maxLat, maxLat);
-            this.lat += (targetLat - this.lat) * clamp(d * 3.2, 0, 1);
+
+            // Restricción cinemática real: la velocidad lateral nunca puede superar el giro físico posible a la velocidad actual
+            const maxLatVel = clamp(this.speedMs * 0.22, 0.0, 3.8);
+            const desiredLatVel = clamp((targetLat - this.lat) * 2.4, -maxLatVel, maxLatVel);
+            this._latVel += (desiredLatVel - this._latVel) * clamp(d * 7.5, 0, 1);
+            if (this.speedMs < 0.4) this._latVel = 0;
+            this.lat = clamp(this.lat + this._latVel * d, -maxLat, maxLat);
 
             // 5. Sincronizar malla 3D (suspensión, cubos, ruedas, discos, humo) y contacto suave rueda-a-rueda
             this._syncPoseFromTrack(d, false);

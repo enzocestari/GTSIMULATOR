@@ -69,21 +69,17 @@
     const tl = trackMgr.totalLength || 5793;
     const dNorm = ((distM % tl) + tl) % tl;
     const n = sm.length;
-    const estIdx = Math.floor((dNorm / tl) * n) % n;
-
-    let bestIdx = estIdx;
-    let bestErr = Math.abs(sm[estIdx].dist - dNorm);
-    if (bestErr > tl * 0.5) bestErr = tl - bestErr;
-
-    for (let off = -14; off <= 14; off++) {
-      const k = (estIdx + off + n) % n;
-      let err = Math.abs(sm[k].dist - dNorm);
-      if (err > tl * 0.5) err = tl - err;
-      if (err < bestErr) {
-        bestErr = err;
-        bestIdx = k;
-      }
+    let lo = 0, hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (sm[mid].dist <= dNorm) lo = mid;
+      else hi = mid - 1;
     }
+    const next = (lo + 1) % n;
+    const err0 = Math.abs(sm[lo].dist - dNorm);
+    const d1 = next === 0 ? tl : sm[next].dist;
+    const err1 = Math.abs(d1 - dNorm);
+    const bestIdx = err1 < err0 ? next : lo;
     return { s: sm[bestIdx], idx: bestIdx };
   }
 

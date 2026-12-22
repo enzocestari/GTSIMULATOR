@@ -21,6 +21,7 @@
             muLat: 1.00,
             crr: 0.015,
             viscDrag: 0.00,
+            viscLat: 0.00,
             corneringStiffScale: 1.00,
             slipDrop: 0.12,
             latSpinCollapse: 0.56
@@ -34,6 +35,7 @@
             muLat: 0.68,
             crr: 0.019,
             viscDrag: 0.04,
+            viscLat: 0.02,
             corneringStiffScale: 0.78,
             slipDrop: 0.22,
             latSpinCollapse: 0.60
@@ -43,64 +45,68 @@
             shortLabel: "PIA",
             label: "Piano GP",
             color: "#f43f5e",
-            muLong: 0.86,
-            muLat: 0.82,
-            crr: 0.024,
-            viscDrag: 0.015,
-            corneringStiffScale: 0.88,
-            slipDrop: 0.20,
-            latSpinCollapse: 0.60
+            muLong: 0.91,
+            muLat: 0.88,
+            crr: 0.021,
+            viscDrag: 0.010,
+            viscLat: 0.015,
+            corneringStiffScale: 0.92,
+            slipDrop: 0.15,
+            latSpinCollapse: 0.48
         },
         grass: {
             id: "grass",
             shortLabel: "PAS",
             label: "Césped",
             color: "#22c55e",
-            muLong: 0.58,
-            muLat: 0.56,
-            crr: 0.036,
-            viscDrag: 0.055,
-            corneringStiffScale: 0.68,
-            slipDrop: 0.22,
-            latSpinCollapse: 0.44
+            muLong: 0.63,
+            muLat: 0.61,
+            crr: 0.056,
+            viscDrag: 0.068,
+            viscLat: 0.165,
+            corneringStiffScale: 0.75,
+            slipDrop: 0.16,
+            latSpinCollapse: 0.32
         },
         gravel: {
             id: "gravel",
-            shortLabel: "GRA",
-            label: "Grava",
-            color: "#d97706",
-            muLong: 0.50,
-            muLat: 0.48,
-            crr: 0.125,
-            viscDrag: 0.26,
-            corneringStiffScale: 0.56,
-            slipDrop: 0.26,
-            latSpinCollapse: 0.50
+            shortLabel: "ARE",
+            label: "Arena / Grava",
+            color: "#f59e0b",
+            muLong: 0.56,
+            muLat: 0.46,
+            crr: 0.210,
+            viscDrag: 0.175,
+            viscLat: 0.360,
+            corneringStiffScale: 0.48,
+            slipDrop: 0.24,
+            latSpinCollapse: 0.46
         },
         dirt: {
             id: "dirt",
             shortLabel: "TIE",
             label: "Tierra",
             color: "#a16207",
-            muLong: 0.62,
-            muLat: 0.58,
-            crr: 0.048,
-            viscDrag: 0.085,
+            muLong: 0.64,
+            muLat: 0.60,
+            crr: 0.062,
+            viscDrag: 0.092,
+            viscLat: 0.190,
             corneringStiffScale: 0.70,
-            slipDrop: 0.22,
-            latSpinCollapse: 0.46
+            slipDrop: 0.20,
+            latSpinCollapse: 0.40
         }
     };
 
-    // Perfiles geométricos y dinámicos de pianos en Monzia
+    // Perfiles geométricos y dinámicos de pianos GP
     const KERB_PROFILES = {
         flat_painted: {
             pitchM: 0.64,
             ampBumpM: 0.011,
             ampFzUpN: 540,
             ampFzDownN: 460,
-            bevelLatN: 150,
-            impactDragN: 95,
+            bevelLatN: 140,
+            impactDragN: 85,
             chassisScale: 0.42,
             intensityScale: 0.58,
             shortLabel: "PIA",
@@ -108,24 +114,24 @@
         },
         gp_serrated: {
             pitchM: 0.52,
-            ampBumpM: 0.034,
-            ampFzUpN: 1580,
-            ampFzDownN: 1780,
-            bevelLatN: 420,
-            impactDragN: 265,
-            chassisScale: 1.00,
+            ampBumpM: 0.032,
+            ampFzUpN: 1460,
+            ampFzDownN: 1620,
+            bevelLatN: 390,
+            impactDragN: 240,
+            chassisScale: 0.96,
             intensityScale: 1.00,
             shortLabel: "PIA",
             label: "Piano GP"
         },
         sausage: {
             pitchM: 0.46,
-            ampBumpM: 0.056,
-            ampFzUpN: 2550,
-            ampFzDownN: 2650,
-            bevelLatN: 740,
-            impactDragN: 430,
-            chassisScale: 1.45,
+            ampBumpM: 0.052,
+            ampFzUpN: 2350,
+            ampFzDownN: 2450,
+            bevelLatN: 680,
+            impactDragN: 400,
+            chassisScale: 1.38,
             intensityScale: 1.25,
             shortLabel: "DIS",
             label: "Piano Disuasor"
@@ -136,18 +142,35 @@
         return SURFACES[id] || SURFACES.asphalt_dry;
     }
 
-    function resolveKerbProfileId(distM, kerbProgress) {
+    function resolveKerbProfileId(trackId, distM, kerbProgress) {
         const d = Number.isFinite(distM) ? distM : 0;
-        const inSausageZone =
-            (d >= 755 && d <= 925) ||      // Primera chicana
-            (d >= 1845 && d <= 2015) ||    // Segunda chicana
-            (d >= 3925 && d <= 4080);      // Chicana rápida interior
+        const tid = trackId || "monza_gp";
 
-        if (inSausageZone && kerbProgress >= 0.34) {
-            return "sausage";
+        if (tid === "monza_gp") {
+            const inSausageZone =
+                (d >= 755 && d <= 925) ||      // Primera chicana
+                (d >= 1845 && d <= 2015) ||    // Segunda chicana
+                (d >= 3925 && d <= 4080);      // Chicana rápida interior
+            if (inSausageZone && kerbProgress >= 0.36) return "sausage";
+            if ((d >= 4965 && d <= 5445) || d < 280 || d > 5560) return "flat_painted";
+            return "gp_serrated";
         }
-        if ((d >= 4965 && d <= 5445) || d < 280 || d > 5560) {
-            return "flat_painted";
+        if (tid === "spa_gp") {
+            // Solo disuasor profundo en la chicana Bus Stop; pianos planos rápidos en Blanchimont y dentados GP en el resto (Eau Rouge, Les Combes, Pouhon)
+            if (d >= 6725 && d <= 6820 && kerbProgress >= 0.52) return "sausage";
+            if (d >= 6050 && d <= 6320) return "flat_painted";
+            return "gp_serrated";
+        }
+        if (tid === "laguna_seca") {
+            // Disuasor sutil solo en lo más profundo del vértice interior del Sacacorchos
+            if (d >= 2425 && d <= 2525 && kerbProgress >= 0.56) return "sausage";
+            return "gp_serrated";
+        }
+        if (tid === "interlagos_gp") {
+            // Disuasor sutil solo en el interior extremo de la S de Senna; piano plano en Subida dos Boxes
+            if (d >= 365 && d <= 485 && kerbProgress >= 0.58) return "sausage";
+            if (d >= 3420) return "flat_painted";
+            return "gp_serrated";
         }
         return "gp_serrated";
     }
@@ -163,6 +186,7 @@
             muLat: 1.0,
             crr: 0.015,
             viscDrag: 0.0,
+            viscLat: 0.0,
             corneringStiffScale: 1.0,
             slipDrop: 0.12,
             latSpinCollapse: 0.56,
@@ -182,7 +206,8 @@
             prevToothIdx: -1,
             prevKerbContact: false,
             kerbEntryShock: 0,
-            offroadBumpPhase: 0
+            offroadBumpPhase: 0,
+            gravelTug: 0
         };
     }
 
@@ -211,15 +236,17 @@
         const sCrr = (sId === "asphalt_dry") ? baseRoadCrr : sSpec.crr;
         const tCrr = pCrr * (1.0 - blend) + sCrr * blend;
         const tVisc = pSpec.viscDrag * (1.0 - blend) + sSpec.viscDrag * blend;
+        const tViscLat = (pSpec.viscLat || 0) * (1.0 - blend) + (sSpec.viscLat || 0) * blend;
         const tStiff = pSpec.corneringStiffScale * (1.0 - blend) + sSpec.corneringStiffScale * blend;
         const tSlipDrop = pSpec.slipDrop * (1.0 - blend) + sSpec.slipDrop * blend;
         const tLatCollapse = pSpec.latSpinCollapse * (1.0 - blend) + sSpec.latSpinCollapse * blend;
 
-        const kSurf = 1.0 - Math.exp(-safeDt * 22.0);
+        const kSurf = 1.0 - Math.exp(-safeDt * 24.0);
         st.muLong += (tMuLong - st.muLong) * kSurf;
         st.muLat  += (tMuLat  - st.muLat)  * kSurf;
         st.crr    += (tCrr    - st.crr)    * kSurf;
         st.viscDrag += (tVisc - st.viscDrag) * kSurf;
+        st.viscLat  += (tViscLat - (st.viscLat || 0)) * kSurf;
         st.corneringStiffScale += (tStiff - st.corneringStiffScale) * kSurf;
         st.slipDrop += (tSlipDrop - st.slipDrop) * kSurf;
         st.latSpinCollapse += (tLatCollapse - st.latSpinCollapse) * kSurf;
@@ -238,16 +265,19 @@
         if (touchingKerb && kerbContactWeight > 0.05) {
             const hw = Number.isFinite(sq.halfW) ? sq.halfW : 6.25;
             const sLat = Number.isFinite(sq.signedLateral) ? sq.signedLateral : 0;
-            const kerbInner = hw - 0.35;
-            const kerbProgress = clamp((Math.abs(sLat) - kerbInner) / 1.80, 0.0, 1.0);
+            const kerbInner = Number.isFinite(sq.kerbInner) ? sq.kerbInner : (hw - 0.35);
+            const kerbOuter = Number.isFinite(sq.kerbOuter) ? sq.kerbOuter : (hw + 1.45);
+            const kerbSpan = Math.max(0.85, kerbOuter - kerbInner);
+            const kerbProgress = clamp((Math.abs(sLat) - kerbInner) / kerbSpan, 0.0, 1.0);
             const kerbSideSign = sLat >= 0 ? 1 : -1;
 
-            const profId = resolveKerbProfileId(sq.dist, kerbProgress);
+            const profId = resolveKerbProfileId(sq.trackId, sq.dist, kerbProgress);
             const kp = KERB_PROFILES[profId];
 
             st.kerbProfile = profId;
             st.kerbProgress = kerbProgress;
             st.kerbSideSign = kerbSideSign;
+            st.gravelTug = 0;
             if (sq.onKerb) {
                 st.shortLabel = kp.shortLabel;
                 st.label = kp.label;
@@ -325,22 +355,40 @@
             st.kerbBevelLatN *= Math.exp(-safeDt * 20.0);
             st.impactDragN *= Math.exp(-safeDt * 20.0);
 
-            if (!sq.onRoad && absSpd > 1.2) {
-                // Irregularidad suave en césped / grava (feedback realista sin descargas artificiales)
-                const grassSpd = clamp(absSpd / 28.0, 0.0, 1.0);
-                st.offroadBumpPhase += absSpd * safeDt * 1.85;
-                const irr = Math.sin(st.offroadBumpPhase * 1.7) * 0.55 + Math.sin(st.offroadBumpPhase * 3.9 + 1.3) * 0.45;
-                const targetBump = irr * 0.015 * grassSpd;
-                st.unsprungBumpM += (targetBump - st.unsprungBumpM) * Math.min(1, safeDt * 24.0);
-                st.bumpM += (targetBump - st.bumpM) * Math.min(1, safeDt * 18.0);
-                st.suspFzDelta = clamp(irr * 420.0 * grassSpd, -500, 500);
-                st.chassisImpulse = clamp(irr * 0.30 * grassSpd, -0.42, 0.42);
+            if (!sq.onRoad && absSpd > 0.8) {
+                const isGravel = (pId === "gravel") || (sId === "gravel" && blend > 0.22);
+                const offSpd = clamp(absSpd / 24.0, 0.0, 1.0);
+                if (isGravel) {
+                    // Arena / grava profunda: vibración granulosa pesada, hundimiento y tirones reales en dirección
+                    st.offroadBumpPhase += absSpd * safeDt * 3.45;
+                    const irr = Math.sin(st.offroadBumpPhase * 1.9) * 0.45
+                        + Math.sin(st.offroadBumpPhase * 4.7 + 1.1) * 0.35
+                        + Math.sin(st.offroadBumpPhase * 9.3 + 2.4) * 0.20;
+                    const sinkM = -0.022 * clamp(absSpd / 10.0, 0.25, 1.0);
+                    const targetBump = sinkM + irr * 0.030 * offSpd;
+                    st.unsprungBumpM += (targetBump - st.unsprungBumpM) * Math.min(1, safeDt * 28.0);
+                    st.bumpM += (targetBump - st.bumpM) * Math.min(1, safeDt * 20.0);
+                    st.suspFzDelta = clamp(irr * 1080.0 * offSpd, -1250, 1250);
+                    st.chassisImpulse = clamp(irr * 0.68 * offSpd, -0.82, 0.82);
+                    st.gravelTug = clamp((Math.sin(st.offroadBumpPhase * 2.6) * 0.6 + Math.sin(st.offroadBumpPhase * 6.1) * 0.4) * offSpd, -1.0, 1.0);
+                } else {
+                    // Césped de circuito: irregularidad orgánica de tierra/pasto sin descargas bruscas
+                    st.offroadBumpPhase += absSpd * safeDt * 1.85;
+                    const irr = Math.sin(st.offroadBumpPhase * 1.7) * 0.55 + Math.sin(st.offroadBumpPhase * 3.9 + 1.3) * 0.45;
+                    const targetBump = irr * 0.016 * offSpd;
+                    st.unsprungBumpM += (targetBump - st.unsprungBumpM) * Math.min(1, safeDt * 24.0);
+                    st.bumpM += (targetBump - st.bumpM) * Math.min(1, safeDt * 18.0);
+                    st.suspFzDelta = clamp(irr * 460.0 * offSpd, -550, 550);
+                    st.chassisImpulse = clamp(irr * 0.32 * offSpd, -0.45, 0.45);
+                    st.gravelTug = 0;
+                }
             } else {
                 const kZero = Math.exp(-safeDt * 24.0);
                 st.unsprungBumpM *= kZero;
                 st.bumpM *= kZero;
                 st.suspFzDelta *= kZero;
                 st.chassisImpulse *= kZero;
+                st.gravelTug = (st.gravelTug || 0) * kZero;
             }
         }
 

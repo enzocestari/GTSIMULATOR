@@ -655,8 +655,30 @@
 
       const tmpV = new BABYLON.Vector3();
       const wV = new BABYLON.Vector3();
+      const tmpV2 = new BABYLON.Vector3();
+      const wV2 = new BABYLON.Vector3();
       let totalHits = 0;
       let hintIdx = 0;
+
+      const recordPt = (wx, wz) => {
+        const bi = this._findNearestIndex(wx, wz, hintIdx);
+        hintIdx = bi;
+        const s = sm[bi];
+        const sL = (wx - s.pos.x) * s.right.x + (wz - s.pos.z) * s.right.z;
+        const aL = Math.abs(sL);
+        if (aL < s.halfW - 1.5 || aL > s.halfW + 4.8) return;
+        if (sL < 0) {
+          if (!foundL[bi]) totalHits++;
+          foundL[bi] = 1;
+          if (aL < minL[bi]) minL[bi] = aL;
+          if (aL > maxL[bi]) maxL[bi] = aL;
+        } else {
+          if (!foundR[bi]) totalHits++;
+          foundR[bi] = 1;
+          if (aL < minR[bi]) minR[bi] = aL;
+          if (aL > maxR[bi]) maxR[bi] = aL;
+        }
+      };
 
       for (let mIdx = 0; mIdx < kerbMeshes.length; mIdx++) {
         const mesh = kerbMeshes[mIdx];
@@ -670,25 +692,30 @@
         for (let p = 0; p < pos.length; p += 3) {
           tmpV.set(pos[p], pos[p + 1], pos[p + 2]);
           BABYLON.Vector3.TransformCoordinatesToRef(tmpV, wm, wV);
+          recordPt(wV.x, wV.z);
+        }
 
-          const bi = this._findNearestIndex(wV.x, wV.z, hintIdx);
-          hintIdx = bi;
-          const s = sm[bi];
-          const sL = (wV.x - s.pos.x) * s.right.x + (wV.z - s.pos.z) * s.right.z;
-          const aL = Math.abs(sL);
-
-          if (aL < s.halfW - 1.5 || aL > s.halfW + 4.8) continue;
-
-          if (sL < 0) {
-            if (!foundL[bi]) totalHits++;
-            foundL[bi] = 1;
-            if (aL < minL[bi]) minL[bi] = aL;
-            if (aL > maxL[bi]) maxL[bi] = aL;
-          } else {
-            if (!foundR[bi]) totalHits++;
-            foundR[bi] = 1;
-            if (aL < minR[bi]) minR[bi] = aL;
-            if (aL > maxR[bi]) maxR[bi] = aL;
+        // Subdivide aristas largas (> 3.0 m) para que los pianos largos del GLB nunca dejen huecos de pasto en física
+        const idxs = mesh.getIndices ? mesh.getIndices() : null;
+        if (idxs && idxs.length >= 3) {
+          for (let t = 0; t < idxs.length; t += 3) {
+            const tri0 = idxs[t] * 3, tri1 = idxs[t + 1] * 3, tri2 = idxs[t + 2] * 3;
+            const pairs = [[tri0, tri1], [tri1, tri2], [tri2, tri0]];
+            for (let e = 0; e < 3; e++) {
+              const a = pairs[e][0], b = pairs[e][1];
+              tmpV.set(pos[a], pos[a + 1], pos[a + 2]);
+              tmpV2.set(pos[b], pos[b + 1], pos[b + 2]);
+              BABYLON.Vector3.TransformCoordinatesToRef(tmpV, wm, wV);
+              BABYLON.Vector3.TransformCoordinatesToRef(tmpV2, wm, wV2);
+              const edgeLen = Math.hypot(wV2.x - wV.x, wV2.z - wV.z);
+              if (edgeLen > 3.0 && edgeLen < 45.0) {
+                const steps = Math.min(12, Math.ceil(edgeLen / 2.2));
+                for (let st = 1; st < steps; st++) {
+                  const u = st / steps;
+                  recordPt(wV.x + (wV2.x - wV.x) * u, wV.z + (wV2.z - wV.z) * u);
+                }
+              }
+            }
           }
         }
       }
@@ -696,7 +723,7 @@
       if (totalHits < 12) return;
 
       const bridgeGaps = (found, minArr, maxArr) => {
-        for (let pass = 0; pass < 2; pass++) {
+        for (let pass = 0; pass < 3; pass++) {
           for (let i = 0; i < n; i++) {
             if (found[i]) continue;
             const prev = (i - 1 + n) % n;
@@ -720,12 +747,19 @@
 
       for (let i = 0; i < n; i++) {
         const s = sm[i];
+        const specL = this._hasKerbAt(s.dist, -1);
+        const specR = this._hasKerbAt(s.dist, 1);
+
         if (foundL[i]) {
           s.hasKerbL = true;
-          const inL = clamp(minL[i] - 0.10, s.halfW - 0.90, s.halfW + 0.55);
-          const outL = Math.max(inL + 0.95, maxL[i] + 0.12);
+          const inL = clamp(minL[i] - 0.14, s.halfW - 0.90, s.halfW - 0.10);
+          const outL = Math.max(s.halfW + 1.35, Math.max(inL + 1.10, maxL[i] + 0.16));
           s.kerbInnerL = inL;
           s.kerbOuterL = outL;
+        } else if (specL) {
+          s.hasKerbL = true;
+          s.kerbInnerL = s.halfW - 0.35;
+          s.kerbOuterL = s.halfW + this.kerbWidth;
         } else {
           s.hasKerbL = false;
           s.kerbInnerL = s.halfW - 0.35;
@@ -734,10 +768,14 @@
 
         if (foundR[i]) {
           s.hasKerbR = true;
-          const inR = clamp(minR[i] - 0.10, s.halfW - 0.90, s.halfW + 0.55);
-          const outR = Math.max(inR + 0.95, maxR[i] + 0.12);
+          const inR = clamp(minR[i] - 0.14, s.halfW - 0.90, s.halfW - 0.10);
+          const outR = Math.max(s.halfW + 1.35, Math.max(inR + 1.10, maxR[i] + 0.16));
           s.kerbInnerR = inR;
           s.kerbOuterR = outR;
+        } else if (specR) {
+          s.hasKerbR = true;
+          s.kerbInnerR = s.halfW - 0.35;
+          s.kerbOuterR = s.halfW + this.kerbWidth;
         } else {
           s.hasKerbR = false;
           s.kerbInnerR = s.halfW - 0.35;
@@ -747,7 +785,7 @@
     }
 
     // =========================================================================
-    // PERFIL GEOMÉTRICO REAL DE ELEVACIÓN DE PIANOS / DISUASORES
+    // PERFIL GEOMÉTRICO REAL DE ELEVACIÓN DE PIANOS / DISUASORES POR CIRCUITO
     // =========================================================================
     _computeKerbHeightM(distM, absLat, kerbInner, kerbOuter) {
       const kerbSpan = Math.max(0.65, kerbOuter - kerbInner);
@@ -765,25 +803,27 @@
         ramp = 1.0 - u * u;
       }
 
-      const isMonza = !this.currentSpec || this.currentSpec.id === "monza_gp";
+      const tid = (this.currentSpec && this.currentSpec.id) || "monza_gp";
       const d = Number.isFinite(distM) ? distM : 0;
-      const isFlat = isMonza && ((d >= 4965 && d <= 5445) || d < 280 || d > 5560);
+      const isFlat = (tid === "monza_gp" && ((d >= 4965 && d <= 5445) || d < 280 || d > 5560))
+        || (tid === "spa_gp" && d >= 6050 && d <= 6320)
+        || (tid === "interlagos_gp" && d >= 3420);
       if (isFlat) {
         return 0.022 * ramp;
       }
 
-      let h = 0.058 * ramp;
+      let h = 0.056 * ramp;
 
-      const inSausage = isMonza && (
-        (d >= 755 && d <= 925) ||
-        (d >= 1845 && d <= 2015) ||
-        (d >= 3925 && d <= 4080)
-      );
+      const inSausage = (tid === "monza_gp" && ((d >= 755 && d <= 925) || (d >= 1845 && d <= 2015) || (d >= 3925 && d <= 4080)))
+        || (tid === "spa_gp" && d >= 6725 && d <= 6820)
+        || (tid === "laguna_seca" && d >= 2425 && d <= 2525)
+        || (tid === "interlagos_gp" && d >= 365 && d <= 485);
 
-      if (inSausage && prog >= 0.28 && prog <= 0.92) {
-        const su = (prog - 0.28) / 0.64;
+      const sausageStart = tid === "monza_gp" ? 0.28 : 0.48;
+      if (inSausage && prog >= sausageStart && prog <= 0.92) {
+        const su = (prog - sausageStart) / Math.max(0.1, 0.92 - sausageStart);
         const dome = Math.sin(su * Math.PI);
-        h += 0.057 * dome * dome;
+        h += (tid === "monza_gp" ? 0.055 : 0.040) * dome * dome;
       }
 
       return h;
@@ -1710,6 +1750,12 @@
           kerbOuterL: hw + this.kerbWidth,
           kerbInnerR: hw - 0.35,
           kerbOuterR: hw + this.kerbWidth,
+          hasGravelL: false,
+          gravelInnerL: 99,
+          gravelOuterL: 99,
+          hasGravelR: false,
+          gravelInnerR: 99,
+          gravelOuterR: 99,
           hasPit: false,
           pitSide: 1,
           pitInner: 99,
@@ -1819,6 +1865,34 @@
         }
         s.barrierL = rL[i];
         s.barrierR = rR[i];
+      }
+
+      // Acoplamiento físico 1:1 con camas de grava/arena (mismas cotas exactas que TrackSceneryBuilder.js)
+      const allGravel = (this.currentSpec && Array.isArray(this.currentSpec.gravelZones) && this.currentSpec.gravelZones.length)
+        ? this.currentSpec.gravelZones
+        : [];
+      for (let i = 0; i < n; i++) {
+        const s = sm[i];
+        s.hasGravelL = false; s.gravelInnerL = 99; s.gravelOuterL = 99;
+        s.hasGravelR = false; s.gravelInnerR = 99; s.gravelOuterR = 99;
+        for (let g = 0; g < allGravel.length; g++) {
+          const gz = allGravel[g];
+          if (s.dist < gz.distStart || s.dist > gz.distEnd) continue;
+          if (s.hasPit && s.pitSide === gz.side) continue;
+          const hw = Number.isFinite(s.halfW) ? s.halfW : 6.5;
+          const bLat = gz.side < 0 ? s.barrierL : s.barrierR;
+          const innerAbs = hw + 1.95;
+          const outerAbs = Math.max(innerAbs + 2.0, Math.min(bLat - 0.25, innerAbs + (gz.widthM || 7.5)));
+          if (gz.side < 0) {
+            s.hasGravelL = true;
+            s.gravelInnerL = Math.min(s.gravelInnerL, innerAbs);
+            s.gravelOuterL = s.gravelOuterL < 90 ? Math.max(s.gravelOuterL, outerAbs) : outerAbs;
+          } else {
+            s.hasGravelR = true;
+            s.gravelInnerR = Math.min(s.gravelInnerR, innerAbs);
+            s.gravelOuterR = s.gravelOuterR < 90 ? Math.max(s.gravelOuterR, outerAbs) : outerAbs;
+          }
+        }
       }
     }
 
@@ -2835,11 +2909,24 @@
       const bi = this._findNearestIndex(x, z, this._lastIdx);
       this._lastIdx = bi;
 
-      const s0 = sm[bi];
-      const s1 = sm[(bi + 1) % n];
-      const sx = s1.pos.x - s0.pos.x;
-      const sz = s1.pos.z - s0.pos.z;
-      const fr = clamp(((x - s0.pos.x) * sx + (z - s0.pos.z) * sz) / (sx * sx + sz * sz || 1), 0, 1);
+      let i0 = bi;
+      let i1 = (bi + 1) % n;
+      let s0 = sm[i0];
+      let s1 = sm[i1];
+      let sx = s1.pos.x - s0.pos.x;
+      let sz = s1.pos.z - s0.pos.z;
+      let proj = (x - s0.pos.x) * sx + (z - s0.pos.z) * sz;
+      if (proj < 0) {
+        i1 = bi;
+        i0 = (bi - 1 + n) % n;
+        s0 = sm[i0];
+        s1 = sm[i1];
+        sx = s1.pos.x - s0.pos.x;
+        sz = s1.pos.z - s0.pos.z;
+        proj = (x - s0.pos.x) * sx + (z - s0.pos.z) * sz;
+      }
+      const segLen2 = Math.max(1e-4, sx * sx + sz * sz);
+      const fr = clamp(proj / segLen2, 0, 1);
 
       const cx = s0.pos.x + sx * fr;
       const cy = s0.pos.y + (s1.pos.y - s0.pos.y) * fr;
@@ -2847,10 +2934,13 @@
       const hw = s0.halfW + (s1.halfW - s0.halfW) * fr;
       const bk = s0.bankRad + (s1.bankRad - s0.bankRad) * fr;
       const sl = s0.slopeRad + (s1.slopeRad - s0.slopeRad) * fr;
-      const dist = s0.dist + (s1.dist - s0.dist) * fr;
+      const d1Eff = i1 === 0 ? (this.totalLength || 5793) : s1.dist;
+      const dist = s0.dist + (d1Eff - s0.dist) * fr;
 
-      const rx = s0.right.x;
-      const rz = s0.right.z;
+      let rx = s0.right.x + (s1.right.x - s0.right.x) * fr;
+      let rz = s0.right.z + (s1.right.z - s0.right.z) * fr;
+      const rLen = Math.hypot(rx, rz) || 1;
+      rx /= rLen; rz /= rLen;
       const sL = (x - cx) * rx + (z - cz) * rz;
       const aL = Math.abs(sL);
 
@@ -2881,13 +2971,18 @@
         : (s0.hasKerbR ? s0.kerbOuterR : s1.kerbOuterR);
 
       const inPitCorridorAsphalt = hasPit && onPitSide && aL <= (pitOuter + 0.65);
-      const iK = !inPitCorridorAsphalt && hK && aL >= kIn && aL <= kOut;
-      const onR = inPitCorridorAsphalt || aL <= (hK ? kOut : (hw + 0.65));
+      const iK = !inPitCorridorAsphalt && hK && aL >= kIn && aL <= (kOut + 0.12);
+      const onR = inPitCorridorAsphalt || aL <= (hK ? (kOut + 0.12) : (hw + 0.65));
+      const hG = sL < 0 ? (s0.hasGravelL || s1.hasGravelL) : (s0.hasGravelR || s1.hasGravelR);
+      const gIn = sL < 0
+        ? (s0.hasGravelL ? s0.gravelInnerL : s1.gravelInnerL)
+        : (s0.hasGravelR ? s0.gravelInnerR : s1.gravelInnerR);
+      const onGravel = !onR && hG && aL >= (gIn - 0.25);
 
       let gm = 1.0;
       let tz = inPitLane ? "pitlane" : "clean";
       if (onR && !iK && !inPitLane) {
-        const ev = this._queryTrackSurfaceAI(s0, bi, sL, hw);
+        const ev = this._queryTrackSurfaceAI(s0, i0, sL, hw);
         if (ev) {
           gm = ev.gripMult !== undefined ? ev.gripMult : 1.0;
           tz = ev.zone || "clean";
@@ -2897,10 +2992,10 @@
       }
 
       const baseRoadY = cy + Math.sin(bk) * clamp(sL, -hw, hw) + (inPitLane ? 0.04 : 0.0);
-      const kerbH = iK ? this._computeKerbHeightM(dist, aL, kIn, kOut) : 0.0;
+      const kerbH = iK ? this._computeKerbHeightM(dist, aL, kIn, kOut + 0.12) : 0.0;
 
-      o.index = bi;
-      o.t = (bi + fr) / n;
+      o.index = i0;
+      o.t = (i0 + fr) / n;
       o.dist = dist;
       o.baseRoadY = baseRoadY;
       o.kerbHeightM = kerbH;
@@ -2916,7 +3011,7 @@
       o.signedLateral = sL;
       o.onRoad = onR;
       o.onKerb = iK;
-      o.surface = onR ? (iK ? "kerb" : "asphalt") : "offroad";
+      o.surface = onR ? (iK ? "kerb" : "asphalt") : (onGravel ? "gravel" : "offroad");
       o.surfaceGripMult = gm;
       o.trackZone = tz;
       o.posX = cx;
@@ -2954,24 +3049,41 @@
       if (!n) return o;
 
       const bi = this._findNearestIndex(x, z, hintIdx);
-      const s0 = sm[bi];
-      const s1 = sm[(bi + 1) % n];
+      let i0 = bi;
+      let i1 = (bi + 1) % n;
+      let s0 = sm[i0];
+      let s1 = sm[i1];
 
-      const dx = x - s0.pos.x;
-      const dz = z - s0.pos.z;
-      const segX = s1.pos.x - s0.pos.x;
-      const segZ = s1.pos.z - s0.pos.z;
+      let segX = s1.pos.x - s0.pos.x;
+      let segZ = s1.pos.z - s0.pos.z;
+      let proj = (x - s0.pos.x) * segX + (z - s0.pos.z) * segZ;
+      if (proj < 0) {
+        i1 = bi;
+        i0 = (bi - 1 + n) % n;
+        s0 = sm[i0];
+        s1 = sm[i1];
+        segX = s1.pos.x - s0.pos.x;
+        segZ = s1.pos.z - s0.pos.z;
+        proj = (x - s0.pos.x) * segX + (z - s0.pos.z) * segZ;
+      }
       const segLen2 = Math.max(1e-4, segX * segX + segZ * segZ);
-      const fr = clamp((dx * segX + dz * segZ) / segLen2, 0, 1);
+      const fr = clamp(proj / segLen2, 0, 1);
 
       const cx = s0.pos.x + segX * fr;
       const cy = s0.pos.y + (s1.pos.y - s0.pos.y) * fr;
       const cz = s0.pos.z + segZ * fr;
-      const sL = (x - cx) * s0.right.x + (z - cz) * s0.right.z;
+      let rx = s0.right.x + (s1.right.x - s0.right.x) * fr;
+      let rz = s0.right.z + (s1.right.z - s0.right.z) * fr;
+      const rLen = Math.hypot(rx, rz) || 1;
+      rx /= rLen; rz /= rLen;
+
+      const sL = (x - cx) * rx + (z - cz) * rz;
       const aL = Math.abs(sL);
       const hw = s0.halfW + (s1.halfW - s0.halfW) * fr;
       const bk = s0.bankRad + (s1.bankRad - s0.bankRad) * fr;
-      const dist = s0.dist + (s1.dist - s0.dist) * fr;
+      const d1Eff = i1 === 0 ? (this.totalLength || 5793) : s1.dist;
+      const dist = s0.dist + (d1Eff - s0.dist) * fr;
+      const trackId = (this.currentSpec && this.currentSpec.id) || "monza_gp";
 
       const hasPit = !!(s0.hasPit || s1.hasPit);
       const pitSide = s0.pitSide || 1;
@@ -2981,13 +3093,16 @@
 
       if (inPitCorridor) {
         const baseRoadY = cy + Math.sin(bk) * clamp(sL, -hw, hw) + 0.04;
-        o.index = bi;
+        o.index = i0;
+        o.trackId = trackId;
         o.dist = dist;
         o.baseRoadY = baseRoadY;
         o.kerbHeightM = 0.0;
         o.groundY = baseRoadY;
         o.signedLateral = sL;
         o.halfW = hw;
+        o.kerbInner = hw - 0.35;
+        o.kerbOuter = hw + this.kerbWidth;
         o.onRoad = true;
         o.onKerb = false;
         o.inPitLane = aL > (hw + 0.30);
@@ -3006,7 +3121,20 @@
       const kerbOuter = sL < 0
         ? (s0.hasKerbL ? s0.kerbOuterL : s1.kerbOuterL)
         : (s0.hasKerbR ? s0.kerbOuterR : s1.kerbOuterR);
-      const blendW = 0.30;
+      const kerbOuterEff = kerbOuter + 0.12; // Incluye el ancho de apoyo de la cubierta sobre el borde pintado del piano
+
+      const hasGravelSide = sL < 0 ? (s0.hasGravelL || s1.hasGravelL) : (s0.hasGravelR || s1.hasGravelR);
+      const gravelInner = sL < 0
+        ? (s0.hasGravelL ? s0.gravelInnerL : s1.gravelInnerL)
+        : (s0.hasGravelR ? s0.gravelInnerR : s1.gravelInnerR);
+      const blendW = 0.28;
+
+      const resolveOffroadAt = (latAbs) => {
+        if (hasGravelSide && latAbs >= gravelInner - 0.22) {
+          return "gravel";
+        }
+        return "grass";
+      };
 
       let primary = "asphalt_dry";
       let secondary = "asphalt_dry";
@@ -3021,42 +3149,52 @@
         } else if (aL < kerbInner) {
           primary = "asphalt_dry";
           secondary = "kerb";
-          edgeBlend = clamp((aL - (kerbInner - blendW)) / blendW, 0, 1) * 0.5;
-        } else if (aL <= kerbOuter) {
+          edgeBlend = clamp((aL - (kerbInner - blendW)) / blendW, 0, 1) * 0.45;
+        } else if (aL <= kerbOuterEff) {
+          // 100% piano sólido sobre toda la franja pintada (nunca se siente como pasto al pisar un piano!)
           primary = "kerb";
+          secondary = "kerb";
           onKerb = true;
-          if (aL > kerbOuter - blendW) {
-            secondary = "grass";
-            edgeBlend = clamp((aL - (kerbOuter - blendW)) / blendW, 0, 1) * 0.5;
-          } else {
-            secondary = "kerb";
-          }
         } else {
-          primary = "grass";
+          const offSurf = resolveOffroadAt(aL);
+          primary = offSurf;
           onRoad = false;
-          if (aL < kerbOuter + blendW) {
+          if (aL < kerbOuterEff + blendW) {
             secondary = "kerb";
-            edgeBlend = clamp(1.0 - (aL - kerbOuter) / blendW, 0, 1) * 0.45;
-          } else {
+            edgeBlend = clamp(1.0 - (aL - kerbOuterEff) / blendW, 0, 1) * 0.45;
+          } else if (hasGravelSide && offSurf === "gravel" && aL < gravelInner + 0.28) {
             secondary = "grass";
+            edgeBlend = clamp(1.0 - (aL - (gravelInner - 0.22)) / 0.50, 0, 1) * 0.45;
+          } else if (hasGravelSide && offSurf === "grass" && aL > gravelInner - 0.55) {
+            secondary = "gravel";
+            edgeBlend = clamp((aL - (gravelInner - 0.55)) / 0.33, 0, 1) * 0.45;
+          } else {
+            secondary = offSurf;
           }
         }
       } else {
         if (aL < hw - blendW) {
           primary = "asphalt_dry";
           secondary = "asphalt_dry";
-        } else if (aL <= hw) {
+        } else if (aL <= hw + 0.08) {
           primary = "asphalt_dry";
-          secondary = "grass";
-          edgeBlend = clamp((aL - (hw - blendW)) / blendW, 0, 1) * 0.5;
+          secondary = resolveOffroadAt(aL);
+          edgeBlend = clamp((aL - (hw - blendW)) / (blendW + 0.08), 0, 1) * 0.40;
         } else {
-          primary = "grass";
+          const offSurf = resolveOffroadAt(aL);
+          primary = offSurf;
           onRoad = false;
-          if (aL < hw + blendW) {
+          if (aL < hw + 0.08 + blendW) {
             secondary = "asphalt_dry";
-            edgeBlend = clamp(1.0 - (aL - hw) / blendW, 0, 1) * 0.45;
-          } else {
+            edgeBlend = clamp(1.0 - (aL - (hw + 0.08)) / blendW, 0, 1) * 0.45;
+          } else if (hasGravelSide && offSurf === "gravel" && aL < gravelInner + 0.28) {
             secondary = "grass";
+            edgeBlend = clamp(1.0 - (aL - (gravelInner - 0.22)) / 0.50, 0, 1) * 0.45;
+          } else if (hasGravelSide && offSurf === "grass" && aL > gravelInner - 0.55) {
+            secondary = "gravel";
+            edgeBlend = clamp((aL - (gravelInner - 0.55)) / 0.33, 0, 1) * 0.45;
+          } else {
+            secondary = offSurf;
           }
         }
       }
@@ -3064,7 +3202,7 @@
       let gripMult = 1.0;
       let zone = "clean";
       if (primary === "asphalt_dry") {
-        const ev = this._queryTrackSurfaceAI(s0, bi, sL, hw);
+        const ev = this._queryTrackSurfaceAI(s0, i0, sL, hw);
         if (ev) {
           gripMult = ev.gripMult !== undefined ? ev.gripMult : 1.0;
           zone = ev.zone || "clean";
@@ -3072,15 +3210,18 @@
       }
 
       const baseRoadY = cy + Math.sin(bk) * clamp(sL, -hw, hw);
-      const kerbH = hasKerbSide ? this._computeKerbHeightM(dist, aL, kerbInner, kerbOuter) : 0.0;
+      const kerbH = (hasKerbSide && onKerb) ? this._computeKerbHeightM(dist, aL, kerbInner, kerbOuterEff) : 0.0;
 
-      o.index = bi;
+      o.index = i0;
+      o.trackId = trackId;
       o.dist = dist;
       o.baseRoadY = baseRoadY;
       o.kerbHeightM = kerbH;
       o.groundY = baseRoadY + kerbH;
       o.signedLateral = sL;
       o.halfW = hw;
+      o.kerbInner = kerbInner;
+      o.kerbOuter = kerbOuterEff;
       o.onRoad = onRoad;
       o.onKerb = onKerb;
       o.inPitLane = false;

@@ -1782,10 +1782,12 @@
             const frSt = this.wheelState[1].surfaceState;
             const flKick = (flSt.kerbEntryShock || 0) * 1.15
                 + (flSt.toothHit || 0) * (flSt.kerbIntensity || 0) * 0.78
-                + Math.abs(this.wheelState[0].unsprungVelM || 0) * 0.14;
+                + Math.abs(this.wheelState[0].unsprungVelM || 0) * 0.14
+                + (flSt.gravelTug || 0) * 0.55;
             const frKick = (frSt.kerbEntryShock || 0) * 1.15
                 + (frSt.toothHit || 0) * (frSt.kerbIntensity || 0) * 0.78
-                + Math.abs(this.wheelState[1].unsprungVelM || 0) * 0.14;
+                + Math.abs(this.wheelState[1].unsprungVelM || 0) * 0.14
+                + (frSt.gravelTug || 0) * 0.55;
             const kickDiff = clamp(frKick - flKick, -1.6, 1.6);
             const kickTargetRad = kickDiff * 0.020 * clamp(absSpeed / 18.0, 0.0, 1.0);
             this._steerKickVel += ((kickTargetRad - this._steerKickRad) * 320.0 - this._steerKickVel * 24.0) * fixedDt;
@@ -2053,9 +2055,11 @@
                 this._wheelLatFilt[i] += (res.fLat - this._wheelLatFilt[i]) * kRelax;
                 const fLatEff = this._wheelLatFilt[i];
 
-                const wheelViscF = -vLongWheel * (mass * 0.25) * sSt.viscDrag * airUnload;
+                const wheelViscF    = -vLongWheel * (mass * 0.25) * sSt.viscDrag * airUnload;
+                const wheelViscLatF = -vLatWheel  * (mass * 0.25) * (sSt.viscLat || 0) * airUnload;
                 const kerbImpactDrag = (sSt.impactDragN || 0) * airUnload;
                 const totalWheelLongF = res.fLong + wheelViscF + kerbImpactDrag;
+                const totalWheelLatF  = fLatEff + wheelViscLatF;
 
                 const freeOmega = vLongWheel / wSpec.radiusM;
                 const isCoasting = effectiveThrottle < 0.05 && effectiveBrake < 0.04 && !isHandbrakeWheel;
@@ -2141,8 +2145,8 @@
                     bevelLatC  = bevelWorldN * (trackInfo.rightX * cosH0 - trackInfo.rightZ * sinH0);
                 }
 
-                const fLongC = totalWheelLongF * cosS - fLatEff * sinS + bevelLongC;
-                const fLatC  = totalWheelLongF * sinS + fLatEff * cosS + bevelLatC;
+                const fLongC = totalWheelLongF * cosS - totalWheelLatF * sinS + bevelLongC;
+                const fLatC  = totalWheelLongF * sinS + totalWheelLatF * cosS + bevelLatC;
                 sumFx += fLongC;
                 sumFy += fLatC;
                 sumMz += wSpec.pos.z * fLatC - wSpec.pos.x * fLongC;
