@@ -490,29 +490,39 @@
       // Mínimo 1.350 m más allá de la curva más alejada del circuito: nunca atraviesa pista ni cámara
       const radius = Math.max(2650, maxTrackR + 1350);
 
+      const spec = trackMgr.currentSpec || {};
+      const theme = (spec.environment && spec.environment.horizonTheme) || "park";
+      const palettes = {
+        park:     { top: "rgba(96, 128, 146, 0.55)",  mid: "rgba(74, 104, 108, 0.78)",  low: "rgba(42, 68, 48, 0.96)",   forest: "rgba(40, 68, 44, 0.92)",  base: "#1d3520", amp: 28 },
+        tropical: { top: "rgba(86, 134, 152, 0.55)",  mid: "rgba(62, 112, 92, 0.80)",   low: "rgba(38, 78, 42, 0.96)",   forest: "rgba(34, 72, 38, 0.92)",  base: "#1a381d", amp: 32 },
+        canyon:   { top: "rgba(154, 138, 124, 0.58)", mid: "rgba(136, 114, 86, 0.82)",  low: "rgba(104, 86, 54, 0.96)",  forest: "rgba(92, 78, 48, 0.92)",  base: "#54462a", amp: 38 },
+        alpine:   { top: "rgba(110, 142, 174, 0.65)", mid: "rgba(74, 106, 134, 0.84)",  low: "rgba(36, 62, 54, 0.96)",   forest: "rgba(28, 54, 42, 0.94)",  base: "#162d22", amp: 44 }
+      };
+      const pal = palettes[theme] || palettes.park;
+
       const dt = this._trackTex(new BABYLON.DynamicTexture("scnHorizon360Tex", { width: 1024, height: 256 }, scene, true));
       const c = dt.getContext();
       c.clearRect(0, 0, 1024, 256);
 
-      // Colinas lejanas suaves con perspectiva atmosférica natural (sin blanco lechoso)
-      const hillGrad = c.createLinearGradient(0, 88, 0, 256);
-      hillGrad.addColorStop(0.0, "rgba(96, 128, 146, 0.55)");
-      hillGrad.addColorStop(0.55, "rgba(74, 104, 108, 0.78)");
-      hillGrad.addColorStop(1.0, "rgba(42, 68, 48, 0.96)");
+      // Colinas/montañas lejanas adaptadas al bioma del circuito
+      const hillGrad = c.createLinearGradient(0, 74, 0, 256);
+      hillGrad.addColorStop(0.0, pal.top);
+      hillGrad.addColorStop(0.55, pal.mid);
+      hillGrad.addColorStop(1.0, pal.low);
       c.fillStyle = hillGrad;
       c.beginPath();
       c.moveTo(0, 256);
       for (let x = 0; x <= 1024; x += 8) {
         const a = (x / 1024) * Math.PI * 2;
-        const h = 104 + Math.sin(a * 3) * 28 + Math.sin(a * 7 + 1.2) * 14 + Math.cos(a * 11) * 6;
+        const h = 104 + Math.sin(a * 3) * pal.amp + Math.sin(a * 7 + 1.2) * (pal.amp * 0.5) + Math.cos(a * 11) * 7;
         c.lineTo(x, h);
       }
       c.lineTo(1024, 256);
       c.closePath();
       c.fill();
 
-      // Cordón de bosque medio
-      c.fillStyle = "rgba(40, 68, 44, 0.92)";
+      // Cordón de bosque / sierra media
+      c.fillStyle = pal.forest;
       c.beginPath();
       c.moveTo(0, 256);
       for (let x = 0; x <= 1024; x += 6) {
@@ -524,8 +534,8 @@
       c.closePath();
       c.fill();
 
-      // Base forestal oscura apoyada bajo el terreno
-      c.fillStyle = "#1d3520";
+      // Base forestal / suelo apoyada bajo el terreno
+      c.fillStyle = pal.base;
       c.beginPath();
       c.moveTo(0, 256);
       for (let x = 0; x <= 1024; x += 4) {
@@ -558,7 +568,7 @@
 
       const ring = BABYLON.MeshBuilder.CreateCylinder("scnHorizon360Ring", {
         diameter: radius * 2,
-        height: 210,
+        height: 220,
         tessellation: 56,
         hasRings: false,
         enclose: false,
@@ -566,7 +576,7 @@
         sideOrientation: BABYLON.Mesh.BACKSIDE
       }, scene);
       ring.parent = root;
-      ring.position.set(cx, 68, cz);
+      ring.position.set(cx, 72, cz);
       ring.material = mat;
       ring.isPickable = false;
       ring.receiveShadows = false;
@@ -574,11 +584,12 @@
       ring.freezeWorldMatrix();
     }
 
-    // 2. Pórtico de Largada/Meta `VELOZ GP • ONK` + Semáforo 5 luces + Torre KRONOS + Meta PBR + Grilla
+    // 2. Pórtico de Largada/Meta dinámico + Semáforo 5 luces + Torre KRONOS + Meta PBR + Grilla
     _buildStartFinishComplex(trackMgr, scene, root, mats) {
       const hit = sampleAtDist(trackMgr, 0);
       if (!hit || !hit.s) return;
       const s = hit.s;
+      const spec = trackMgr.currentSpec || {};
       const heading = Math.atan2(s.flatTan.x, s.flatTan.z);
       const pitSide = (trackMgr.pitConfig && trackMgr.pitConfig.side) || 1;
 
@@ -617,16 +628,18 @@
       mainBeam.isPickable = false;
       mainBeam.freezeWorldMatrix();
 
+      const accentHex = spec.accentColor || "#dc2626";
+      const trackBannerTitle = (spec.name || "AUTÓDROMO VELOZ GP").toUpperCase();
       const banTex = this._trackTex(new BABYLON.DynamicTexture("scnStartBannerTex", { width: 1024, height: 192 }, scene, true));
       const bc = banTex.getContext();
       bc.fillStyle = "#081020";
       bc.fillRect(0, 0, 1024, 192);
-      bc.fillStyle = "#dc2626";
+      bc.fillStyle = accentHex;
       bc.fillRect(0, 0, 1024, 18);
       bc.fillStyle = "#facc15";
       bc.fillRect(0, 174, 1024, 18);
       for (const ix of [34, 868]) {
-        bc.fillStyle = "#dc2626";
+        bc.fillStyle = accentHex;
         bc.fillRect(ix, 42, 122, 108);
         bc.fillStyle = "#ffffff";
         bc.font = "900 44px sans-serif";
@@ -638,7 +651,7 @@
       bc.font = "900 48px sans-serif";
       bc.textAlign = "center";
       bc.textBaseline = "middle";
-      bc.fillText("AUTÓDROMO VELOZ GP", 512, 80, 670);
+      bc.fillText(trackBannerTitle, 512, 80, 670);
       bc.fillStyle = "#94a3b8";
       bc.font = "800 24px sans-serif";
       bc.fillText("ONOKI GAMES  •  PIRTON TIRES  •  KRONOS TIMING", 512, 138, 670);
@@ -1073,9 +1086,12 @@
 
       const chevR = makeChevronMaster("scnChevR", true);
       const chevL = makeChevronMaster("scnChevL", false);
+      const chevZones = Array.isArray(spec.chevronZones)
+        ? spec.chevronZones
+        : ((!spec.id || spec.id === "monza_gp") ? DEFAULT_CHEVRON_ZONES : []);
 
-      for (let z = 0; z < DEFAULT_CHEVRON_ZONES.length; z++) {
-        const cz = DEFAULT_CHEVRON_ZONES[z];
+      for (let z = 0; z < chevZones.length; z++) {
+        const cz = chevZones[z];
         const master = cz.dir > 0 ? chevR : chevL;
         for (let d = cz.distStart; d <= cz.distEnd; d += 12.0) {
           const hit = sampleAtDist(trackMgr, d);
@@ -1418,11 +1434,24 @@
           const dep = bLat + 26.0 + rng() * 28.0;
           const lat = side * dep;
           const jitterT = (rng() - 0.5) * 18.0;
+          const tx = s.pos.x + s.right.x * lat + s.flatTan.x * jitterT;
+          const tz = s.pos.z + s.right.z * lat + s.flatTan.z * jitterT;
+
+          // Verifica que el árbol no caiga sobre otro tramo/curva del circuito
+          const sm = trackMgr.samples;
+          let tooClose = false;
+          for (let j = 0; j < sm.length; j += 6) {
+            const sp = sm[j].pos;
+            const dx = tx - sp.x, dz = tz - sp.z;
+            if (dx * dx + dz * dz < 576) { tooClose = true; break; }
+          }
+          if (tooClose) continue;
+
           const h = 13.5 + rng() * 10.0;
           positions.push({
-            x: s.pos.x + s.right.x * lat + s.flatTan.x * jitterT,
+            x: tx,
             y: gy + h * 0.43,
-            z: s.pos.z + s.right.z * lat + s.flatTan.z * jitterT,
+            z: tz,
             w: h * (0.86 + rng() * 0.34),
             h,
             cell: Math.floor(rng() * 4),

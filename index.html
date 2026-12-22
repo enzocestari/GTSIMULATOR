@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>GTsimulation</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1324'/%3E%3Cpath d='M12 42 L24 22 L52 22 L44 30 L28 30 L22 42 Z' fill='%23e11d48'/%3E%3Ccircle cx='46' cy='40' r='7' fill='%23facc15'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="css/core.css">
     <link rel="stylesheet" href="css/hud.css">
     <link rel="stylesheet" href="css/showroom.css">
@@ -105,78 +106,447 @@
         }
 
         /* =========================================================
-           PANTALLA DE SELECCIÓN DE CIRCUITOS
+           PANTALLA MODERNA DE SELECCIÓN DE CIRCUITOS (4 PISTAS + 2 MODOS)
            ========================================================= */
         .gt-track-select {
             position: fixed;
             inset: 0;
             z-index: 80;
-            background: linear-gradient(160deg, #0b2454 0%, #071530 100%);
+            background:
+                radial-gradient(ellipse at 22% 16%, rgba(30, 64, 175, 0.34) 0%, transparent 55%),
+                radial-gradient(ellipse at 82% 80%, rgba(225, 29, 72, 0.22) 0%, transparent 52%),
+                linear-gradient(160deg, #071226 0%, #050a16 62%, #030712 100%);
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            gap: 20px;
-            padding: 20px;
+            padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(64px, calc(env(safe-area-inset-bottom) + 58px)) max(12px, env(safe-area-inset-left));
+            overflow-y: auto;
         }
         .gt-track-select.hidden { display: none !important; }
+        .gt-ts-shell {
+            width: min(820px, 96vw);
+            max-height: 100%;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .gt-ts-topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .gt-ts-title-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
         .gt-ts-header {
             font-size: 13px;
-            font-weight: 800;
-            letter-spacing: 2px;
-            color: rgba(255, 255, 255, 0.72);
+            font-weight: 900;
+            letter-spacing: 1.8px;
+            color: #ffffff;
             text-transform: uppercase;
         }
-        .gt-ts-card {
-            width: min(360px, 84vw);
-            padding: 22px 24px;
-            border-radius: 14px;
-            background: rgba(255, 255, 255, 0.08);
-            border: 1.5px solid rgba(255, 255, 255, 0.28);
-            text-align: center;
+        .gt-ts-car-badge {
+            padding: 3px 9px;
+            border-radius: 999px;
+            background: rgba(56, 189, 248, 0.14);
+            border: 1px solid rgba(56, 189, 248, 0.36);
+            color: #bae6fd;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.5px;
         }
-        .gt-ts-name {
-            font-size: 24px;
+        .gt-ts-mode-switch {
+            display: inline-flex;
+            padding: 3px;
+            border-radius: 10px;
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            gap: 4px;
+        }
+        .gt-mode-btn {
+            height: 28px;
+            padding: 0 11px;
+            border-radius: 7px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: #94a3b8;
+            font-size: 10px;
             font-weight: 900;
-            letter-spacing: 1px;
+            letter-spacing: 0.6px;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: all 0.14s ease;
+        }
+        .gt-mode-btn.active {
+            background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+            border-color: rgba(254, 205, 211, 0.55);
+            color: #ffffff;
+            box-shadow: 0 3px 12px rgba(225, 29, 72, 0.42);
+        }
+        .gt-mode-btn.active.tt {
+            background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+            border-color: rgba(186, 230, 253, 0.55);
+            box-shadow: 0 3px 12px rgba(2, 132, 199, 0.42);
+        }
+        .gt-ts-tabs {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 6px;
+        }
+        .gt-ts-tab {
+            padding: 7px 8px;
+            border-radius: 9px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            background: rgba(15, 23, 42, 0.72);
+            color: #cbd5e1;
+            text-align: left;
+            cursor: pointer;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            transition: all 0.14s ease;
+        }
+        .gt-ts-tab:active { transform: scale(0.98); }
+        .gt-ts-tab.active {
+            background: linear-gradient(180deg, rgba(30, 41, 59, 0.94) 0%, rgba(15, 23, 42, 0.96) 100%);
+            border-color: var(--ts-accent, #ef4444);
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10), 0 6px 18px rgba(0, 0, 0, 0.45);
             color: #ffffff;
         }
-        .gt-ts-sub {
-            margin-top: 6px;
+        .gt-ts-tab-name {
             font-size: 11px;
-            color: rgba(255, 255, 255, 0.75);
-            letter-spacing: 0.6px;
-            font-family: ui-monospace, monospace;
+            font-weight: 900;
+            letter-spacing: 0.4px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
+        .gt-ts-tab-meta {
+            font-size: 8.6px;
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            color: #94a3b8;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .gt-ts-tab.active .gt-ts-tab-meta { color: #e2e8f0; }
+        .gt-ts-main {
+            display: grid;
+            grid-template-columns: minmax(190px, 0.95fr) 1.35fr;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 13px;
+            background: rgba(11, 20, 38, 0.86);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+        }
+        .gt-ts-map-box {
+            position: relative;
+            border-radius: 10px;
+            background:
+                linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+                radial-gradient(circle at 50% 50%, rgba(15, 23, 42, 0.85) 0%, rgba(4, 8, 18, 0.96) 100%);
+            background-size: 18px 18px, 18px 18px, 100% 100%;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 8px;
+            min-height: 132px;
+        }
+        .gt-ts-map-svg {
+            width: 100%;
+            height: 100%;
+            max-height: 148px;
+            display: block;
+            overflow: visible;
+        }
+        .gt-ts-tag {
+            position: absolute;
+            top: 7px;
+            left: 8px;
+            padding: 2px 7px;
+            border-radius: 5px;
+            background: rgba(2, 6, 23, 0.82);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            font-size: 8.5px;
+            font-weight: 900;
+            letter-spacing: 0.7px;
+            color: #f8fafc;
+        }
+        .gt-ts-diff-pill {
+            position: absolute;
+            bottom: 7px;
+            right: 8px;
+            padding: 2px 7px;
+            border-radius: 5px;
+            background: rgba(225, 29, 72, 0.22);
+            border: 1px solid rgba(251, 113, 133, 0.45);
+            font-size: 8.2px;
+            font-weight: 900;
+            color: #fecdd3;
+        }
+        .gt-ts-info {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 7px;
+            min-width: 0;
+        }
+        .gt-ts-name {
+            font-size: 18px;
+            font-weight: 900;
+            letter-spacing: 0.4px;
+            color: #ffffff;
+            line-height: 1.1;
+        }
+        .gt-ts-sub {
+            margin-top: 2px;
+            font-size: 10px;
+            color: #93c5fd;
+            letter-spacing: 0.4px;
+            font-weight: 700;
+        }
+        .gt-ts-desc {
+            font-size: 10.5px;
+            line-height: 1.32;
+            color: #cbd5e1;
+        }
+        .gt-ts-stats {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 5px;
+        }
+        .gt-ts-stat {
+            padding: 5px 6px;
+            border-radius: 7px;
+            background: rgba(2, 6, 23, 0.56);
+            border: 1px solid rgba(255, 255, 255, 0.10);
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+        }
+        .gt-ts-stat span {
+            font-size: 7.5px;
+            font-weight: 800;
+            letter-spacing: 0.6px;
+            color: #94a3b8;
+        }
+        .gt-ts-stat strong {
+            font-size: 11px;
+            font-weight: 900;
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            color: #f8fafc;
+            white-space: nowrap;
+        }
+        .gt-ts-stat strong.best { color: #4ade80; }
+        .gt-ts-mode-panel {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 6px 8px;
+            border-radius: 8px;
+            background: rgba(15, 23, 42, 0.82);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+        }
+        .gt-ts-mode-panel.hidden { display: none !important; }
+        .gt-ts-mode-lbl {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            font-size: 9.8px;
+            font-weight: 900;
+            color: #f8fafc;
+        }
+        .gt-ts-mode-lbl small {
+            font-size: 8.2px;
+            font-weight: 600;
+            color: #94a3b8;
+        }
+        .gt-seg-group {
+            display: inline-flex;
+            gap: 4px;
+        }
+        .gt-seg-btn {
+            height: 26px;
+            padding: 0 9px;
+            border-radius: 6px;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            background: rgba(255, 255, 255, 0.06);
+            color: #cbd5e1;
+            font-size: 9.5px;
+            font-weight: 900;
+            letter-spacing: 0.4px;
+            cursor: pointer;
+        }
+        .gt-seg-btn.active {
+            background: #2563eb;
+            border-color: #93c5fd;
+            color: #ffffff;
+            box-shadow: 0 0 10px rgba(37, 99, 235, 0.50);
+        }
+        .gt-seg-btn.active.easy { background: #15803d; border-color: #4ade80; box-shadow: 0 0 10px rgba(34, 197, 94, 0.45); }
+        .gt-seg-btn.active.pro  { background: #dc2626; border-color: #fca5a5; box-shadow: 0 0 10px rgba(239, 68, 68, 0.50); }
         .gt-ts-actions {
             display: flex;
             align-items: center;
-            gap: 12px;
+            justify-content: space-between;
+            gap: 10px;
         }
         .gt-btn-primary {
-            height: 40px;
-            padding: 0 30px;
-            border-radius: 8px;
-            border: 1px solid rgba(255, 255, 255, 0.4);
-            background: #e11d48;
+            height: 38px;
+            padding: 0 26px;
+            border-radius: 9px;
+            border: 1px solid rgba(254, 205, 211, 0.55);
+            background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+            box-shadow: 0 8px 22px rgba(225, 29, 72, 0.45);
             color: #ffffff;
-            font-size: 13px;
+            font-size: 12.5px;
             font-weight: 900;
-            letter-spacing: 1.2px;
+            letter-spacing: 1px;
             cursor: pointer;
         }
         .gt-btn-primary:active { transform: scale(0.97); }
         .gt-btn-ghost {
-            height: 40px;
-            padding: 0 18px;
-            border-radius: 8px;
-            border: 1px solid rgba(255, 255, 255, 0.28);
-            background: rgba(255, 255, 255, 0.08);
-            color: #ffffff;
-            font-size: 12px;
-            font-weight: 700;
-            letter-spacing: 0.8px;
+            height: 38px;
+            padding: 0 16px;
+            border-radius: 9px;
+            border: 1px solid rgba(255, 255, 255, 0.24);
+            background: rgba(15, 23, 42, 0.80);
+            color: #e2e8f0;
+            font-size: 11.5px;
+            font-weight: 800;
+            letter-spacing: 0.7px;
             cursor: pointer;
+        }
+        .gt-btn-ghost:active { transform: scale(0.97); }
+        @media (max-width: 620px) {
+            .gt-ts-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .gt-ts-main { grid-template-columns: 1fr; }
+            .gt-ts-map-box { min-height: 104px; }
+        }
+
+        /* Píldora compacta de duelo vs Rival IA en HUD */
+        .hud-ai-battle {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 3px 10px;
+            border-radius: 999px;
+            background: rgba(6, 12, 24, 0.82);
+            border: 1px solid rgba(56, 189, 248, 0.36);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            font-size: 10px;
+            font-weight: 900;
+            color: #f8fafc;
+            pointer-events: none;
+        }
+        .hud-ai-battle.hidden { display: none !important; }
+        .hud-ai-pos {
+            padding: 1px 6px;
+            border-radius: 999px;
+            background: #16a34a;
+            color: #ffffff;
+            font-size: 9.5px;
+        }
+        .hud-ai-pos.p2 { background: #e11d48; }
+        .hud-ai-gap { color: #38bdf8; }
+
+        /* Modernización del Menú Pausa + Tarjeta Telemetría + Botón WhatsApp */
+        #pauseModal.gt-modal-backdrop {
+            padding-bottom: max(66px, calc(env(safe-area-inset-bottom) + 60px));
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+        }
+        #pauseModal .gt-modal-card {
+            width: min(442px, 93vw);
+            max-height: calc(100dvh - 80px);
+            background: linear-gradient(180deg, rgba(14, 24, 46, 0.96) 0%, rgba(7, 13, 27, 0.98) 100%);
+            border: 1px solid rgba(148, 163, 184, 0.28);
+        }
+        .pause-telem-card {
+            padding: 8px 10px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, rgba(15, 23, 42, 0.90) 0%, rgba(30, 41, 59, 0.58) 100%);
+            border: 1px solid rgba(56, 189, 248, 0.24);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .pause-telem-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            font-size: 10.5px;
+            font-weight: 900;
+            color: #f8fafc;
+        }
+        .pause-telem-head span.sub {
+            font-size: 9px;
+            font-weight: 700;
+            color: #93c5fd;
+        }
+        .pause-telem-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 5px;
+        }
+        .pause-tstat {
+            padding: 4px 5px;
+            border-radius: 6px;
+            background: rgba(2, 6, 23, 0.58);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            text-align: center;
+        }
+        .pause-tstat span {
+            display: block;
+            font-size: 7.2px;
+            font-weight: 800;
+            color: #94a3b8;
+            letter-spacing: 0.4px;
+        }
+        .pause-tstat strong {
+            display: block;
+            font-size: 10.6px;
+            font-weight: 900;
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            color: #f8fafc;
+            margin-top: 1px;
+        }
+        .pause-tstat strong.green { color: #4ade80; }
+        .btn-whatsapp-share {
+            width: 100%;
+            min-height: 36px;
+            padding: 7px 12px;
+            border-radius: 9px;
+            border: 1px solid rgba(134, 239, 172, 0.65);
+            background: linear-gradient(135deg, #22c55e 0%, #15803d 100%);
+            box-shadow: 0 6px 18px rgba(22, 163, 74, 0.42);
+            color: #ffffff;
+            font-size: 11px;
+            font-weight: 900;
+            letter-spacing: 0.6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            cursor: pointer;
+        }
+        .btn-whatsapp-share:active { transform: scale(0.98); }
+        #pauseModal .gt-modal-footer.four-col {
+            grid-template-columns: 0.95fr 1fr 0.9fr 1.25fr;
         }
 
         /* =========================================================
@@ -263,9 +633,13 @@
         }
         .hud-center-btns {
             display: flex;
-            align-items: center;
-            gap: 8px;
+            align-items: flex-start;
+            justify-content: center;
+            gap: 7px;
             pointer-events: auto;
+        }
+        .hud-center-btns > .hud-btn {
+            flex: 0 0 auto;
         }
 
         /* Alerta compacta de frenado y marcha sugerida por Trazada IA */
@@ -677,21 +1051,22 @@
             box-shadow: 0 0 14px rgba(244, 63, 94, 0.75);
         }
 
-        /* Panel Barra Horizontal 1x4 de Física 4 Ruedas */
+        /* Panel Barra Horizontal 1x4 de Física 4 Ruedas (centro superior, entre Cámara y Pausa) */
         .surf-telem-panel {
             position: static !important;
             top: auto !important;
             right: auto !important;
-            width: clamp(244px, 34vw, 304px);
+            width: clamp(192px, 30vw, 272px);
+            flex: 0 1 auto;
             box-sizing: border-box;
             pointer-events: none;
-            padding: 3.5px 5px;
-            background: rgba(6, 12, 24, 0.60);
+            padding: 3px 4.5px;
+            background: rgba(6, 12, 24, 0.66);
             border: 1px solid rgba(255, 255, 255, 0.14);
             border-radius: 8px;
             font-family: ui-monospace, monospace;
-            font-size: 7.4px;
-            line-height: 1.14;
+            font-size: 7.1px;
+            line-height: 1.12;
             backdrop-filter: blur(6px);
             -webkit-backdrop-filter: blur(6px);
         }
@@ -929,16 +1304,84 @@
         <div id="bootTapPrompt" class="gt-boot-tap hidden">Toca La Pantalla Para Comenzar</div>
     </div>
 
-    <!-- 2. PANTALLA DE SELECCIÓN DE CIRCUITOS -->
+    <!-- 2. PANTALLA MODERNA DE SELECCIÓN DE CIRCUITOS (4 PISTAS + 2 MODOS DE JUEGO) -->
     <div id="trackSelectOverlay" class="gt-track-select hidden">
-        <div class="gt-ts-header">Selección de Circuito</div>
-        <div class="gt-ts-card">
-            <div class="gt-ts-name">MONZIA</div>
-            <div class="gt-ts-sub">Autodromo di Monzia • 5.793 m • Calle de Boxes Activa</div>
-        </div>
-        <div class="gt-ts-actions">
-            <button type="button" id="btnBackToGarage" class="gt-btn-ghost">VOLVER</button>
-            <button type="button" id="btnStartTrack" class="gt-btn-primary">INICIAR</button>
+        <div class="gt-ts-shell">
+            <div class="gt-ts-topbar">
+                <div class="gt-ts-title-group">
+                    <div class="gt-ts-header">Selección de Circuito</div>
+                    <div id="tsSelectedCarBadge" class="gt-ts-car-badge">🏎️ Ferrari F40 '87</div>
+                </div>
+                <div class="gt-ts-mode-switch" role="tablist" aria-label="Tipo de juego">
+                    <button type="button" id="btnModeVsAi" class="gt-mode-btn active">⚔️ 1 · JUGADOR VS IA</button>
+                    <button type="button" id="btnModeTimeTrial" class="gt-mode-btn">⏱️ 2 · CONTRA RELOJ</button>
+                </div>
+            </div>
+
+            <div id="tsTrackTabs" class="gt-ts-tabs"></div>
+
+            <div class="gt-ts-main">
+                <div class="gt-ts-map-box">
+                    <span id="tsTrackTag" class="gt-ts-tag">ALTA VELOCIDAD</span>
+                    <span id="tsTrackDiff" class="gt-ts-diff-pill">INTERMEDIO</span>
+                    <svg id="tsSvgMap" class="gt-ts-map-svg" viewBox="0 0 280 152" preserveAspectRatio="xMidYMid meet" aria-label="Trazado del circuito">
+                        <defs>
+                            <filter id="tsTrackGlow" x="-20%" y="-20%" width="140%" height="140%">
+                                <feGaussianBlur stdDeviation="3.2" result="blur"/>
+                                <feMerge>
+                                    <feMergeNode in="blur"/>
+                                    <feMergeNode in="SourceGraphic"/>
+                                </feMerge>
+                            </filter>
+                        </defs>
+                        <path id="tsSvgShadow" d="" fill="none" stroke="rgba(0,0,0,0.65)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path id="tsSvgGlow" d="" fill="none" stroke="#ef4444" stroke-width="6.5" stroke-opacity="0.35" stroke-linecap="round" stroke-linejoin="round" filter="url(#tsTrackGlow)"/>
+                        <path id="tsSvgPath" d="" fill="none" stroke="#f8fafc" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+                        <circle id="tsSvgStartHalo" cx="102" cy="17" r="7.5" fill="rgba(34,197,94,0.28)"/>
+                        <circle id="tsSvgStartDot" cx="102" cy="17" r="4.0" fill="#22c55e" stroke="#ffffff" stroke-width="1.5"/>
+                        <line id="tsSvgDirArrow" x1="102" y1="17" x2="124" y2="17" stroke="#facc15" stroke-width="2.4" stroke-linecap="round"/>
+                    </svg>
+                </div>
+
+                <div class="gt-ts-info">
+                    <div>
+                        <div id="tsTrackName" class="gt-ts-name">Autódromo Veloz GP</div>
+                        <div id="tsTrackSub" class="gt-ts-sub">Circuito ONK • Templo de velocidad</div>
+                    </div>
+                    <div id="tsTrackDesc" class="gt-ts-desc">Rectas interminables de máxima velocidad punta combinadas con frenadas al límite.</div>
+                    <div class="gt-ts-stats">
+                        <div class="gt-ts-stat"><span>LONGITUD</span><strong id="tsStatLen">5.793 m</strong></div>
+                        <div class="gt-ts-stat"><span>CURVAS</span><strong id="tsStatCorners">11</strong></div>
+                        <div class="gt-ts-stat"><span>DESNIVEL</span><strong id="tsStatElev">+11 m</strong></div>
+                        <div class="gt-ts-stat"><span>TU RÉCORD</span><strong id="tsStatBest" class="best">--:--.-</strong></div>
+                    </div>
+
+                    <div id="tsAiConfigRow" class="gt-ts-mode-panel">
+                        <div class="gt-ts-mode-lbl">
+                            <span>RIVAL IA · MISMO AUTO</span>
+                            <small>Elegí la dificultad del rival en pista</small>
+                        </div>
+                        <div class="gt-seg-group">
+                            <button type="button" id="btnTsAiEasy" class="gt-seg-btn">NOVATO</button>
+                            <button type="button" id="btnTsAiMed" class="gt-seg-btn active">EXPERTO</button>
+                            <button type="button" id="btnTsAiPro" class="gt-seg-btn">PRO</button>
+                        </div>
+                    </div>
+
+                    <div id="tsGhostConfigRow" class="gt-ts-mode-panel hidden">
+                        <div class="gt-ts-mode-lbl">
+                            <span>👻 SOMBRA DE MEJOR VUELTA</span>
+                            <small>Holograma de tu récord personal en esta pista</small>
+                        </div>
+                        <button type="button" id="btnTsGhostToggle" class="gt-toggle-btn on">ON</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="gt-ts-actions">
+                <button type="button" id="btnBackToGarage" class="gt-btn-ghost">← VOLVER AL GARAGE</button>
+                <button type="button" id="btnStartTrack" class="gt-btn-primary">🏁 INICIAR CARRERA</button>
+            </div>
         </div>
     </div>
 
@@ -962,7 +1405,7 @@
                 </div>
             </div>
 
-            <!-- Arriba a la derecha: Velocímetro -> Nafta/Gomas -> Barra 1x4 Física 4 Ruedas -->
+            <!-- Arriba a la derecha: Velocímetro -> Nafta/Gomas -->
             <div class="hud-right-clean">
                 <div id="hudSpeedBox" class="hud-speed-right">
                     <div id="rpmLeds" class="hud-rpm-leds">
@@ -1000,6 +1443,13 @@
                         </div>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <!-- Arriba en el centro: Cámara (izq) + Telemetría 4 Ruedas (centro) + Pausa (der) + Alertas -->
+        <div class="hud-center-clean">
+            <div class="hud-center-btns">
+                <button type="button" id="btnCam" class="hud-btn">🎥 PRO</button>
 
                 <!-- Barra horizontal 1x4 de física en las 4 ruedas (activable ON/OFF) -->
                 <div id="surfTelemPanel" class="hud-panel surf-telem-panel hidden">
@@ -1038,14 +1488,13 @@
                         </div>
                     </div>
                 </div>
-            </div>
-        </div>
 
-        <!-- Arriba en el centro: Cámaras + Pausa + Banner Boxes / Alerta Frenado + Tarjeta Parada en Vivo -->
-        <div class="hud-center-clean">
-            <div class="hud-center-btns">
-                <button type="button" id="btnCam" class="hud-btn">🎥 PRO</button>
                 <button type="button" id="btnPause" class="hud-btn">❚❚ PAUSA</button>
+            </div>
+            <div id="aiBattlePill" class="hud-ai-battle hidden">
+                <span id="aiBattlePos" class="hud-ai-pos">P1</span>
+                <span id="aiBattleLbl">IA EXPERTO</span>
+                <span id="aiBattleGap" class="hud-ai-gap">-0.0s</span>
             </div>
             <div id="pitBannerEl" class="hud-pit-banner hidden">
                 <span id="pitBannerMain">LIMITADOR 80 KM/H</span>
@@ -1097,6 +1546,10 @@
                         <span>Miniatura del circuito</span>
                         <button type="button" id="btnTogMap" class="gt-toggle-btn on">ON</button>
                     </div>
+                    <div class="gt-opt-row">
+                        <span>👻 Sombra mejor vuelta</span>
+                        <button type="button" id="btnTogGhostHud" class="gt-toggle-btn on">ON</button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -1142,18 +1595,52 @@
             </div>
         </div>
 
-        <!-- MENÚ DE PAUSA -->
+        <!-- MENÚ DE PAUSA MODERNO + TELEMETRÍA + WHATSAPP -->
         <div id="pauseModal" class="gt-modal-backdrop hidden">
             <div class="gt-modal-card">
                 <div class="gt-modal-title">
-                    <span>PAUSA</span>
+                    <span>PAUSA • TELEMETRÍA</span>
                     <div style="display:flex;align-items:center;gap:8px;">
-                        <span style="font-size:9.5px;color:#93c5fd;font-weight:700;">DESLIZÁ ▾</span>
+                        <span id="pauseModeTag" style="font-size:9px;color:#38bdf8;font-weight:900;letter-spacing:0.6px;">VS IA</span>
                         <button type="button" id="btnClosePauseX" class="gt-close-x" aria-label="Reanudar">✕</button>
                     </div>
                 </div>
 
                 <div class="gt-modal-body">
+                    <!-- Resumen de Telemetría en Vivo -->
+                    <div class="pause-telem-card">
+                        <div class="pause-telem-head">
+                            <span id="pauseTrackTitle">Autódromo Veloz GP</span>
+                            <span id="pauseCarTitle" class="sub">Ferrari F40 '87</span>
+                        </div>
+                        <div class="pause-telem-grid">
+                            <div class="pause-tstat"><span>MEJOR VTA</span><strong id="pStatBest" class="green">--:--.-</strong></div>
+                            <div class="pause-tstat"><span>VEL. MÁX</span><strong id="pStatMaxSpd">0 km/h</strong></div>
+                            <div class="pause-tstat"><span>VUELTA</span><strong id="pStatLap">1</strong></div>
+                            <div class="pause-tstat"><span id="pStatPosLbl">POS / IA</span><strong id="pStatPos">--</strong></div>
+                        </div>
+                    </div>
+
+                    <!-- Botón Compartir Telemetría por WhatsApp -->
+                    <button type="button" id="btnShareWhatsApp" class="btn-whatsapp-share">
+                        <span>📲 COMPARTIR TELEMETRÍA POR WHATSAPP</span>
+                    </button>
+
+                    <div class="gt-sec-lbl">Carrera, Rival IA y Sombra</div>
+                    <div class="gt-opt-row">
+                        <span>Rival IA (mismo auto)</span>
+                        <div class="gt-seg-group">
+                            <button type="button" id="btnPauseAiOff" class="gt-seg-btn">OFF</button>
+                            <button type="button" id="btnPauseAiEasy" class="gt-seg-btn">NOV</button>
+                            <button type="button" id="btnPauseAiMed" class="gt-seg-btn">EXP</button>
+                            <button type="button" id="btnPauseAiPro" class="gt-seg-btn">PRO</button>
+                        </div>
+                    </div>
+                    <div class="gt-opt-row">
+                        <span>👻 Sombra mejor vuelta (Ghost)</span>
+                        <button type="button" id="btnPauseGhost" class="gt-toggle-btn on">ON</button>
+                    </div>
+
                     <div class="gt-sec-lbl">Estrategia y Boxes</div>
                     <div class="gt-opt-row">
                         <span>Desgaste y consumo</span>
@@ -1186,10 +1673,11 @@
                     <div class="gt-opt-row"><span>Guía IA</span><button type="button" id="btnAiGuide" class="gt-toggle-btn">OFF</button></div>
                 </div>
 
-                <div class="gt-modal-footer">
-                    <button type="button" id="btnResetRace" class="gt-toggle-btn">↺ REINICIAR</button>
+                <div class="gt-modal-footer four-col">
+                    <button type="button" id="btnResetRace" class="gt-toggle-btn">↺ REINIC.</button>
+                    <button type="button" id="btnPauseTracks" class="gt-toggle-btn">🗺️ PISTAS</button>
                     <button type="button" id="btnPauseGarage" class="gt-toggle-btn">GARAJE</button>
-                    <button type="button" id="btnResumeRace" class="gt-toggle-btn on">REANUDAR</button>
+                    <button type="button" id="btnResumeRace" class="gt-toggle-btn on">▶ SEGUIR</button>
                 </div>
             </div>
         </div>
@@ -1273,6 +1761,7 @@
     <!-- 1. Núcleo y Gráficos -->
     <script src="src/core/EventBus.js" onerror="__gtBootError('Falta src/core/EventBus.js')"></script>
     <script src="src/core/StateStore.js" onerror="__gtBootError('Falta src/core/StateStore.js')"></script>
+    <script src="src/core/AdsManager.js"></script>
     <script src="src/graphics/GraphicsManager.js" onerror="__gtBootError('Falta src/graphics/GraphicsManager.js')"></script>
 
     <!-- 2. Física Rapier3D + Superficies Físicas + Pacejka + Vehículo -->
@@ -1288,10 +1777,15 @@
     <script src="data/vehicles/registry.js" onerror="__gtBootError('Falta data/vehicles/registry.js')"></script>
     <script src="src/vehicles/VehicleManager.js" onerror="__gtBootError('Falta src/vehicles/VehicleManager.js')"></script>
 
-    <!-- 4. IA Autónoma, Sistema Modular de Boxes y Circuitos -->
+    <!-- 4. IA Autónoma, Sombra Ghost, Rival IA, Sistema Modular de Boxes y Circuitos -->
     <script src="src/ai/RacingLineOptimizer.js" onerror="__gtBootError('Falta src/ai/RacingLineOptimizer.js')"></script>
     <script src="src/ai/TrackSurfaceAI.js" onerror="__gtBootError('Falta src/ai/TrackSurfaceAI.js')"></script>
+    <script src="src/ai/GhostCarManager.js" onerror="__gtBootError('Falta src/ai/GhostCarManager.js')"></script>
+    <script src="src/ai/AIRivalManager.js" onerror="__gtBootError('Falta src/ai/AIRivalManager.js')"></script>
     <script src="data/tracks/monza_gp.js" onerror="__gtBootError('Falta data/tracks/monza_gp.js')"></script>
+    <script src="data/tracks/interlagos_gp.js" onerror="__gtBootError('Falta data/tracks/interlagos_gp.js')"></script>
+    <script src="data/tracks/laguna_seca.js" onerror="__gtBootError('Falta data/tracks/laguna_seca.js')"></script>
+    <script src="data/tracks/spa_gp.js" onerror="__gtBootError('Falta data/tracks/spa_gp.js')"></script>
     <script src="data/tracks/registry.js" onerror="__gtBootError('Falta data/tracks/registry.js')"></script>
     <script src="src/pitstop/PitLaneBuilder.js" onerror="__gtBootError('Falta src/pitstop/PitLaneBuilder.js')"></script>
     <script src="src/pitstop/PitPropsManager.js" onerror="__gtBootError('Falta src/pitstop/PitPropsManager.js')"></script>

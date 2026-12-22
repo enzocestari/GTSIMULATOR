@@ -400,13 +400,11 @@
 
             await sim.boot((pct, msg) => showLoading(Math.round(10 + pct * 0.74), msg));
 
-            showLoading(90, "Verificando catálogo de vehículos y circuito...");
+            showLoading(90, "Verificando catálogo de vehículos y circuitos...");
             const vehicleRegistry = new GT.VehicleRegistry();
             const trackRegistry   = new GT.TrackRegistry();
-            const trackSpec       = trackRegistry.get("monza_gp") || trackRegistry.list()[0];
-
-            // Limpia cualquier mención heredada a circuitos reales en el selector de pista
-            sanitizeTrackSelectBranding(trackSelectOverlay, trackSpec);
+            const allTracks       = trackRegistry.list();
+            let activeTrackSpec   = trackRegistry.get(sim.state.get("selectedTrackId")) || trackRegistry.get("monza_gp") || allTracks[0];
 
             // Precarga silenciosa del constructor de entorno del circuito en paralelo
             ensureTrackSceneryScript();
@@ -423,8 +421,14 @@
             const vehMgr    = sim.registerModule(new GT.VehicleManager());
             const audio     = sim.registerModule(new GT.AudioEngine());
             const camMgr    = sim.registerModule(new GT.CameraManager());
+            const ghostMgr  = (typeof GT.GhostCarManager === "function") ? sim.registerModule(new GT.GhostCarManager()) : null;
+            const aiRival   = (typeof GT.AIRivalManager === "function")  ? sim.registerModule(new GT.AIRivalManager())  : null;
+            if (typeof GT.AdsManager === "function") {
+                sim.registerModule(new GT.AdsManager());
+            }
 
             let trackLoaded        = false;
+            let activeTrackId      = null;
             let vehicle            = null;
             let activeVehId        = null;
             let cockpit2D          = null;
@@ -438,6 +442,7 @@
             let recentLaps         = [];
             let bestSessionLap     = null;
             let lastSeenLapSec     = 0;
+            let sessionMaxSpeedKmh = 0;
 
             const lapTimeEl        = document.getElementById("lapTimeEl");
             const lastLapEls       = [0, 1, 2].map((i) => document.getElementById("lastLap" + i));
@@ -579,6 +584,23 @@
                 const h = minimapCvs.height;
                 mctx.clearRect(0, 0, w, h);
                 mctx.drawImage(minimapStaticCvs, 0, 0);
+
+                // Punto del Rival IA en el minimapa (amarillo/celeste)
+                if (aiRival && aiRival.isActive()) {
+                    const ax = mmTransform.ox + (aiRival.x - mmTransform.minX) * mmTransform.sc;
+                    const ay = mmTransform.h - (mmTransform.oz + (aiRival.z - mmTransform.minZ) * mmTransform.sc);
+                    mctx.fillStyle = "rgba(56, 189, 248, 0.35)";
+                    mctx.beginPath();
+                    mctx.arc(ax, ay, 5.6, 0, Math.PI * 2);
+                    mctx.fill();
+                    mctx.fillStyle = "#38bdf8";
+                    mctx.strokeStyle = "#ffffff";
+                    mctx.lineWidth = 1.2;
+                    mctx.beginPath();
+                    mctx.arc(ax, ay, 3.2, 0, Math.PI * 2);
+                    mctx.fill();
+                    mctx.stroke();
+                }
 
                 const px = mmTransform.ox + (carX - mmTransform.minX) * mmTransform.sc;
                 const py = mmTransform.h - (mmTransform.oz + (carZ - mmTransform.minZ) * mmTransform.sc);
@@ -1223,10 +1245,15 @@
             renderLapHistory();
 
             sim.bus.on("race:lapCompleted", (ev) => {
-                const finishedSec = lastSeenLapSec;
+                const finishedSec = (ev && Number.isFinite(ev.lapTime) && ev.lapTime > 10)
+                    ? ev.lapTime
+                    : lastSeenLapSec;
                 if (finishedSec > 10) {
                     recentLaps.unshift(finishedSec);
                     if (recentLaps.length > 3) recentLaps.length = 3;
+                    if (typeof sim.state.recordBestLap === "function" && activeTrackId && activeVehId) {
+                        sim.state.recordBestLap(activeTrackId, activeVehId, finishedSec, sessionMaxSpeedKmh);
+                    }
                 }
                 if (ev && Number.isFinite(ev.bestLap) && ev.bestLap > 10) bestSessionLap = ev.bestLap;
                 else if (finishedSec > 10 && (bestSessionLap === null || finishedSec < bestSessionLap)) bestSessionLap = finishedSec;
@@ -1237,9 +1264,190 @@
             sim.registerModule({
                 name: "LapTimePreciseTracker",
                 fixedUpdate() {
-                    if (vehicle && vehicle.lapTime > 0.1) lastSeenLapSec = vehicle.lapTime;
+                    if (!vehicle) return;
+                    if (vehicle.lapTime > 0.1) lastSeenLapSec = vehicle.lapTime;
+                    if (Number.isFinite(vehicle.speedKmh) && vehicle.speedKmh > sessionMaxSpeedKmh) {
+                        sessionMaxSpeedKmh = vehicle.speedKmh;
+                    }
                 }
             });
+
+            // =========================================================================
+            // SELECTOR MODERNO DE CIRCUITOS (4 PISTAS + TRAZADO SVG + 2 MODOS DE JUEGO)
+            // =========================================================================
+            const tsSelectedCarBadge = document.getElementById("tsSelectedCarBadge");
+            const btnModeVsAi        = document.getElementById("btnModeVsAi");
+            const btnModeTimeTrial   = document.getElementById("btnModeTimeTrial");
+            const tsTrackTabs        = document.getElementById("tsTrackTabs");
+            const tsTrackTag         = document.getElementById("tsTrackTag");
+            const tsTrackDiff        = document.getElementById("tsTrackDiff");
+            const tsSvgShadow        = document.getElementById("tsSvgShadow");
+            const tsSvgGlow          = document.getElementById("tsSvgGlow");
+            const tsSvgPath          = document.getElementById("tsSvgPath");
+            const tsSvgStartHalo     = document.getElementById("tsSvgStartHalo");
+            const tsSvgStartDot      = document.getElementById("tsSvgStartDot");
+            const tsSvgDirArrow      = document.getElementById("tsSvgDirArrow");
+            const tsTrackName        = document.getElementById("tsTrackName");
+            const tsTrackSub         = document.getElementById("tsTrackSub");
+            const tsTrackDesc        = document.getElementById("tsTrackDesc");
+            const tsStatLen          = document.getElementById("tsStatLen");
+            const tsStatCorners      = document.getElementById("tsStatCorners");
+            const tsStatElev         = document.getElementById("tsStatElev");
+            const tsStatBest         = document.getElementById("tsStatBest");
+            const tsAiConfigRow      = document.getElementById("tsAiConfigRow");
+            const tsGhostConfigRow   = document.getElementById("tsGhostConfigRow");
+            const btnTsAiEasy        = document.getElementById("btnTsAiEasy");
+            const btnTsAiMed         = document.getElementById("btnTsAiMed");
+            const btnTsAiPro         = document.getElementById("btnTsAiPro");
+            const btnTsGhostToggle   = document.getElementById("btnTsGhostToggle");
+
+            function renderTrackSelector() {
+                const tracks = trackRegistry.list();
+                const selTid = sim.state.get("selectedTrackId") || (tracks[0] && tracks[0].id) || "monza_gp";
+                const spec = trackRegistry.get(selTid) || tracks[0];
+                if (!spec) return;
+                activeTrackSpec = spec;
+
+                const selVid = sim.state.get("selectedVehicleId") || "ferrari_f40";
+                const vSpec = vehicleRegistry.get(selVid) || vehicleRegistry.get("ferrari_f40");
+                if (tsSelectedCarBadge && vSpec) {
+                    const baseName = vSpec.name || [vSpec.maker, vSpec.model].filter(Boolean).join(" ") || selVid;
+                    const vTitle = `${baseName}${vSpec.year ? (" '" + String(vSpec.year).slice(-2)) : ""}`;
+                    tsSelectedCarBadge.textContent = "▸ " + vTitle;
+                }
+
+                // 1. Tabs de los 4 circuitos
+                if (tsTrackTabs) {
+                    tsTrackTabs.innerHTML = "";
+                    tracks.forEach((tr) => {
+                        const btn = document.createElement("button");
+                        btn.type = "button";
+                        btn.className = "gt-ts-tab" + (tr.id === spec.id ? " active" : "");
+                        btn.style.setProperty("--ts-accent", tr.accentColor || "#ef4444");
+                        const kmTxt = ((tr.lengthM || 4000) / 1000).toFixed(2) + " km";
+                        btn.innerHTML = `<span class="gt-ts-tab-name">${tr.shortName || tr.name}</span><span class="gt-ts-tab-meta">${kmTxt} • ${tr.corners || 12}C</span>`;
+                        btn.addEventListener("click", () => {
+                            audio.playUiClick();
+                            sim.state.set("selectedTrackId", tr.id, true);
+                            renderTrackSelector();
+                        });
+                        tsTrackTabs.appendChild(btn);
+                    });
+                }
+
+                // 2. Trazado SVG + flecha de largada + paleta
+                const accent = spec.accentColor || "#ef4444";
+                const dPath = spec.svgPath || "";
+                if (tsSvgShadow) tsSvgShadow.setAttribute("d", dPath);
+                if (tsSvgGlow) {
+                    tsSvgGlow.setAttribute("d", dPath);
+                    tsSvgGlow.setAttribute("stroke", accent);
+                }
+                if (tsSvgPath) tsSvgPath.setAttribute("d", dPath);
+                if (Array.isArray(spec.svgStart) && spec.svgStart.length >= 2) {
+                    const [sx, sy] = spec.svgStart;
+                    if (tsSvgStartHalo) { tsSvgStartHalo.setAttribute("cx", sx); tsSvgStartHalo.setAttribute("cy", sy); }
+                    if (tsSvgStartDot)  { tsSvgStartDot.setAttribute("cx", sx);  tsSvgStartDot.setAttribute("cy", sy); }
+                    if (tsSvgDirArrow && Array.isArray(spec.svgNext)) {
+                        const dx = spec.svgNext[0] - sx;
+                        const dy = spec.svgNext[1] - sy;
+                        const len = Math.hypot(dx, dy) || 1;
+                        const ux = dx / len, uy = dy / len;
+                        tsSvgDirArrow.setAttribute("x1", (sx + ux * 6).toFixed(1));
+                        tsSvgDirArrow.setAttribute("y1", (sy + uy * 6).toFixed(1));
+                        tsSvgDirArrow.setAttribute("x2", (sx + ux * 22).toFixed(1));
+                        tsSvgDirArrow.setAttribute("y2", (sy + uy * 22).toFixed(1));
+                    }
+                }
+
+                // 3. Ficha técnica del circuito + Récord guardado
+                if (tsTrackTag)    tsTrackTag.textContent = spec.tag || "CIRCUITO GP";
+                if (tsTrackDiff)   tsTrackDiff.textContent = spec.difficulty || "PRO";
+                if (tsTrackName)   tsTrackName.textContent = spec.name || "Autódromo Veloz GP";
+                if (tsTrackSub)    tsTrackSub.textContent = `${spec.country || "Circuito ONK"} • ${spec.style || spec.pitLabel || "Boxes Activos"}`;
+                if (tsTrackDesc)   tsTrackDesc.textContent = spec.description || "";
+                if (tsStatLen)     tsStatLen.textContent = `${Number(spec.lengthM || 5793).toLocaleString("es-AR")} m`;
+                if (tsStatCorners) tsStatCorners.textContent = String(spec.corners || 11);
+                if (tsStatElev)    tsStatElev.textContent = `+${spec.elevationM || 0} m`;
+
+                const savedBest = (typeof sim.state.getBestLap === "function")
+                    ? sim.state.getBestLap(spec.id, selVid)
+                    : null;
+                if (tsStatBest) {
+                    tsStatBest.textContent = (savedBest && savedBest.timeSec > 0) ? formatTime(savedBest.timeSec) : "--:--.-";
+                }
+
+                // 4. Modo de Juego (1: Jugador vs IA | 2: Jugador vs Contra Reloj)
+                const rMode = sim.state.get("raceMode") || "vs_ai";
+                const isVsAi = rMode === "vs_ai";
+                if (btnModeVsAi) {
+                    btnModeVsAi.classList.toggle("active", isVsAi);
+                    btnModeVsAi.classList.remove("tt");
+                }
+                if (btnModeTimeTrial) {
+                    btnModeTimeTrial.classList.toggle("active", !isVsAi);
+                    btnModeTimeTrial.classList.toggle("tt", !isVsAi);
+                }
+                if (tsAiConfigRow)    tsAiConfigRow.classList.toggle("hidden", !isVsAi);
+                if (tsGhostConfigRow) tsGhostConfigRow.classList.toggle("hidden", isVsAi);
+
+                const aiLvl = isVsAi ? (sim.state.get("aiRivalLevel") !== "off" ? sim.state.get("aiRivalLevel") : (sim.state.get("aiRivalLastDiff") || "medium")) : "off";
+                if (btnTsAiEasy) btnTsAiEasy.className = "gt-seg-btn" + (aiLvl === "easy"   ? " active easy" : "");
+                if (btnTsAiMed)  btnTsAiMed.className  = "gt-seg-btn" + (aiLvl === "medium" ? " active" : "");
+                if (btnTsAiPro)  btnTsAiPro.className  = "gt-seg-btn" + (aiLvl === "pro"    ? " active pro" : "");
+
+                const gOn = sim.state.get("ghostEnabled") !== false;
+                if (btnTsGhostToggle) {
+                    btnTsGhostToggle.textContent = gOn ? "ON" : "OFF";
+                    btnTsGhostToggle.classList.toggle("on", gOn);
+                }
+                if (btnStartTrack) {
+                    btnStartTrack.textContent = isVsAi ? "⚔️ CORRER VS IA" : "⏱️ INICIAR CONTRA RELOJ";
+                }
+            }
+
+            if (btnModeVsAi) {
+                btnModeVsAi.addEventListener("click", () => {
+                    audio.playUiClick();
+                    const lastDiff = sim.state.get("aiRivalLastDiff") || "medium";
+                    sim.state.set("raceMode", "vs_ai", true);
+                    sim.state.set("aiRivalLevel", lastDiff, true);
+                    renderTrackSelector();
+                });
+            }
+            if (btnModeTimeTrial) {
+                btnModeTimeTrial.addEventListener("click", () => {
+                    audio.playUiClick();
+                    sim.state.set("raceMode", "time_trial", true);
+                    sim.state.set("aiRivalLevel", "off", true);
+                    renderTrackSelector();
+                });
+            }
+            const bindTsAiBtn = (btn, lvl) => {
+                if (!btn) return;
+                btn.addEventListener("click", () => {
+                    audio.playUiClick();
+                    sim.state.set("raceMode", "vs_ai", true);
+                    sim.state.set("aiRivalLevel", lvl, true);
+                    renderTrackSelector();
+                });
+            };
+            bindTsAiBtn(btnTsAiEasy, "easy");
+            bindTsAiBtn(btnTsAiMed, "medium");
+            bindTsAiBtn(btnTsAiPro, "pro");
+            if (btnTsGhostToggle) {
+                btnTsGhostToggle.addEventListener("click", () => {
+                    audio.playUiClick();
+                    sim.state.set("ghostEnabled", sim.state.get("ghostEnabled") === false, true);
+                    renderTrackSelector();
+                });
+            }
+
+            function openTrackSelector() {
+                sim.state.set("mode", "TRACK_SELECT", false);
+                renderTrackSelector();
+                if (trackSelectOverlay) trackSelectOverlay.classList.remove("hidden");
+            }
 
             const showroom = new GT.VehicleShowroom({
                 sim,
@@ -1248,11 +1456,7 @@
                 onShowLoading: (pct, msg) => showLoading(pct, msg, false),
                 onHideLoading: () => hideLoading(),
                 onUiClick: () => audio.playUiClick(),
-                onStartTrackSelect: () => {
-                    sim.state.set("mode", "TRACK_SELECT", false);
-                    sanitizeTrackSelectBranding(trackSelectOverlay, trackSpec);
-                    if (trackSelectOverlay) trackSelectOverlay.classList.remove("hidden");
-                }
+                onStartTrackSelect: () => openTrackSelector()
             });
             showroom.init(sim.getContext());
 
@@ -1384,8 +1588,12 @@
                 if (isLoadingRace) return;
                 isLoadingRace = true;
 
+                const targetTid = sim.state.get("selectedTrackId") || "monza_gp";
+                const targetTrackSpec = trackRegistry.get(targetTid) || trackRegistry.get("monza_gp") || allTracks[0];
+                activeTrackSpec = targetTrackSpec;
+
                 if (trackSelectOverlay) trackSelectOverlay.classList.add("hidden");
-                showLoading(12, "Preparando Autódromo Veloz GP...", false);
+                showLoading(12, `Preparando ${targetTrackSpec.name}...`, false);
 
                 try {
                     const vid = ALLOWED_VEHICLES.has(sim.state.get("selectedVehicleId"))
@@ -1399,9 +1607,19 @@
                     sim.state.set("selectedVehicleId", vid, true);
                     sim.state.set("selectedPaintId", paintId, true);
 
-                    if (!trackLoaded) {
-                        showLoading(24, "Cargando pista y calle de boxes...");
-                        await trackMgr.loadTrack(trackSpec, (m) => showLoading(42, m), spec);
+                    const needTrackBuild = !trackLoaded || activeTrackId !== targetTrackSpec.id;
+                    const needVehBuild = !vehicle || activeVehId !== vid;
+
+                    if (needTrackBuild) {
+                        if (trackLoaded) {
+                            stopRaceLoop();
+                            if (GT.TrackSceneryBuilder && typeof GT.TrackSceneryBuilder.dispose === "function") {
+                                GT.TrackSceneryBuilder.dispose();
+                            }
+                        }
+
+                        showLoading(24, `Construyendo ${targetTrackSpec.shortName} y calle de boxes...`);
+                        await trackMgr.loadTrack(targetTrackSpec, (m) => showLoading(42, m), spec);
 
                         showLoading(54, "Construyendo tribunas, puentes y entorno GP...");
                         const sceneryReady = await ensureTrackSceneryScript();
@@ -1414,33 +1632,38 @@
                         }
 
                         bakeStaticMinimap();
-                        const spawn = trackMgr.getSpawnTransform();
+                        activeTrackId = targetTrackSpec.id;
+                        trackLoaded = true;
+                    }
 
+                    const spawn = trackMgr.getSpawnTransform();
+
+                    if (!vehicle) {
                         showLoading(66, "Configurando física de vehículo y neumáticos...");
                         vehicle = sim.registerModule(new GT.VehiclePhysics(spec, spawn.pos));
                         vehicle.setTrackManager(trackMgr);
+                        vehicle.reset(spawn.pos, spawn.heading);
                         sim.getContext().vehiclePhysics = vehicle;
 
-                        showLoading(78, "Cargando modelo 3D del vehículo...");
+                        showLoading(76, "Cargando modelo 3D del vehículo...");
                         await vehMgr.attachToVehicle(vehicle);
 
                         audio.setTargetVehicle(vehicle);
                         camMgr.setTargetVehicle(vehicle);
                         activeVehId = vid;
-                        trackLoaded = true;
-                    } else if (activeVehId !== vid) {
-                        showLoading(48, "Cambiando vehículo...");
-                        const spawn = trackMgr.getSpawnTransform();
+                    } else if (needVehBuild) {
+                        showLoading(62, "Cambiando vehículo...");
                         vehicle.spec = spec;
                         for (let i = 0; i < 4; i++) {
                             if (vehicle.wheelState[i] && spec.wheels[i]) vehicle.wheelState[i].spec = spec.wheels[i];
                         }
+                        vehicle.setTrackManager(trackMgr);
                         vehicle.bestLap = null;
                         vehicle.lap = 1;
                         vehicle.reset(spawn.pos, spawn.heading);
                         sim.getContext().vehiclePhysics = vehicle;
 
-                        showLoading(72, "Cargando modelo 3D del vehículo...");
+                        showLoading(74, "Cargando modelo 3D del vehículo...");
                         await vehMgr.attachToVehicle(vehicle);
                         activeVehId = vid;
 
@@ -1448,13 +1671,31 @@
                         audio.setTargetVehicle(vehicle);
                         camMgr.setTargetVehicle(vehicle);
                     } else {
-                        const spawn = trackMgr.getSpawnTransform();
+                        vehicle.setTrackManager(trackMgr);
+                        vehicle.bestLap = null;
+                        vehicle.lap = 1;
                         vehicle.reset(spawn.pos, spawn.heading);
+                    }
+
+                    // Configurar Sombra de Mejor Vuelta (Ghost) y Rival IA (mismo auto)
+                    if (ghostMgr) {
+                        ghostMgr.setContext(activeTrackId, spec);
+                        ghostMgr.setEnabled(sim.state.get("ghostEnabled") !== false);
+                    }
+                    const wantRaceMode = sim.state.get("raceMode") || "vs_ai";
+                    const wantAiLevel = wantRaceMode === "time_trial"
+                        ? "off"
+                        : (sim.state.get("aiRivalLevel") !== "off" ? sim.state.get("aiRivalLevel") : (sim.state.get("aiRivalLastDiff") || "medium"));
+                    sim.state.set("aiRivalLevel", wantAiLevel, true);
+                    if (aiRival) {
+                        if (wantAiLevel !== "off") showLoading(81, `Preparando Rival IA (${wantAiLevel.toUpperCase()})...`);
+                        await aiRival.setContext(trackMgr, spec, wantAiLevel);
                     }
 
                     recentLaps = [];
                     bestSessionLap = null;
                     lastSeenLapSec = 0;
+                    sessionMaxSpeedKmh = 0;
                     lastBrakeAlert = null;
                     renderLapHistory();
                     syncReverseButton(false);
@@ -1464,7 +1705,7 @@
                     const yieldFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
 
                     if (vid === "ferrari_f40" && cockpit2D && typeof cockpit2D.preload === "function") {
-                        showLoading(85, "Cargando vista de cabina...");
+                        showLoading(87, "Cargando vista de cabina...");
                         await yieldFrame();
                         await cockpit2D.preload("ferrari_f40");
                         if (typeof cockpit2D.warmUp === "function") cockpit2D.warmUp("ferrari_f40");
@@ -1557,6 +1798,12 @@
             const btnTogSpeed         = document.getElementById("btnTogSpeed");
             const btnTogPitHud        = document.getElementById("btnTogPitHud");
             const btnTogMap           = document.getElementById("btnTogMap");
+            const btnTogGhostHud      = document.getElementById("btnTogGhostHud");
+
+            const aiBattlePill        = document.getElementById("aiBattlePill");
+            const aiBattlePos         = document.getElementById("aiBattlePos");
+            const aiBattleLbl         = document.getElementById("aiBattleLbl");
+            const aiBattleGap         = document.getElementById("aiBattleGap");
 
             function patchHudSafe(partial) {
                 if (typeof sim.state.patchHud === "function") {
@@ -1579,6 +1826,7 @@
                 const sOn = h.speedGear !== false;
                 const pOn = h.pitStatus !== false;
                 const mOn = h.minimap !== false;
+                const gOn = sim.state.get("ghostEnabled") !== false;
 
                 setElVisible(surfPanel, wOn);
                 setElVisible(hudSpeedBox, sOn);
@@ -1594,6 +1842,7 @@
                 setT(btnTogSpeed, sOn);
                 setT(btnTogPitHud, pOn);
                 setT(btnTogMap, mOn);
+                setT(btnTogGhostHud, gOn);
             }
             syncHudVisibility();
 
@@ -1618,41 +1867,164 @@
                 });
             }
 
-            if (btnTogWheels) btnTogWheels.addEventListener("click", () => { audio.playUiClick(); patchHudSafe({ wheelsPhysics: !((sim.state.get("hud") || {}).wheelsPhysics) }); syncHudVisibility(); });
-            if (btnTogSpeed)  btnTogSpeed.addEventListener("click",  () => { audio.playUiClick(); patchHudSafe({ speedGear: (sim.state.get("hud") || {}).speedGear === false }); syncHudVisibility(); });
-            if (btnTogPitHud) btnTogPitHud.addEventListener("click", () => { audio.playUiClick(); patchHudSafe({ pitStatus: (sim.state.get("hud") || {}).pitStatus === false }); syncHudVisibility(); });
-            if (btnTogMap)    btnTogMap.addEventListener("click",    () => { audio.playUiClick(); patchHudSafe({ minimap: (sim.state.get("hud") || {}).minimap === false }); syncHudVisibility(); });
+            if (btnTogWheels)   btnTogWheels.addEventListener("click",   () => { audio.playUiClick(); patchHudSafe({ wheelsPhysics: !((sim.state.get("hud") || {}).wheelsPhysics) }); syncHudVisibility(); });
+            if (btnTogSpeed)    btnTogSpeed.addEventListener("click",    () => { audio.playUiClick(); patchHudSafe({ speedGear: (sim.state.get("hud") || {}).speedGear === false }); syncHudVisibility(); });
+            if (btnTogPitHud)   btnTogPitHud.addEventListener("click",   () => { audio.playUiClick(); patchHudSafe({ pitStatus: (sim.state.get("hud") || {}).pitStatus === false }); syncHudVisibility(); });
+            if (btnTogMap)      btnTogMap.addEventListener("click",      () => { audio.playUiClick(); patchHudSafe({ minimap: (sim.state.get("hud") || {}).minimap === false }); syncHudVisibility(); });
+            if (btnTogGhostHud) btnTogGhostHud.addEventListener("click", () => { audio.playUiClick(); sim.state.set("ghostEnabled", sim.state.get("ghostEnabled") === false, true); syncHudVisibility(); syncPauseModal(); });
 
-            const btnPause        = document.getElementById("btnPause");
-            const pauseModal      = document.getElementById("pauseModal");
-            const btnClosePauseX  = document.getElementById("btnClosePauseX");
-            const btnResumeRace   = document.getElementById("btnResumeRace");
-            const btnWearMult     = document.getElementById("btnWearMult");
-            const btnTeleportPit  = document.getElementById("btnTeleportPit");
-            const btnPauseTrans   = document.getElementById("btnPauseTrans");
-            const btnPauseSound   = document.getElementById("btnPauseSound");
-            const btnPauseEffects = document.getElementById("btnPauseEffects");
-            const btnPauseMusic   = document.getElementById("btnPauseMusic");
-            const btnPauseVib     = document.getElementById("btnPauseVib");
-            const btnAbs          = document.getElementById("btnAbs");
-            const btnTcs          = document.getElementById("btnTcs");
-            const btnAsm          = document.getElementById("btnAsm");
-            const btnRacingLine   = document.getElementById("btnRacingLine");
-            const btnAiGuide      = document.getElementById("btnAiGuide");
-            const btnResetRace    = document.getElementById("btnResetRace");
-            const btnPauseGarage  = document.getElementById("btnPauseGarage");
-            const mtPaddles       = document.getElementById("mtPaddles");
+            const btnPause         = document.getElementById("btnPause");
+            const pauseModal       = document.getElementById("pauseModal");
+            const btnClosePauseX   = document.getElementById("btnClosePauseX");
+            const btnResumeRace    = document.getElementById("btnResumeRace");
+            const pauseModeTag     = document.getElementById("pauseModeTag");
+            const pauseTrackTitle  = document.getElementById("pauseTrackTitle");
+            const pauseCarTitle    = document.getElementById("pauseCarTitle");
+            const pStatBest        = document.getElementById("pStatBest");
+            const pStatMaxSpd      = document.getElementById("pStatMaxSpd");
+            const pStatLap         = document.getElementById("pStatLap");
+            const pStatPosLbl      = document.getElementById("pStatPosLbl");
+            const pStatPos         = document.getElementById("pStatPos");
+            const btnShareWhatsApp = document.getElementById("btnShareWhatsApp");
+            const btnPauseAiOff    = document.getElementById("btnPauseAiOff");
+            const btnPauseAiEasy   = document.getElementById("btnPauseAiEasy");
+            const btnPauseAiMed    = document.getElementById("btnPauseAiMed");
+            const btnPauseAiPro    = document.getElementById("btnPauseAiPro");
+            const btnPauseGhost    = document.getElementById("btnPauseGhost");
+            const btnPauseTracks   = document.getElementById("btnPauseTracks");
+            const btnWearMult      = document.getElementById("btnWearMult");
+            const btnTeleportPit   = document.getElementById("btnTeleportPit");
+            const btnPauseTrans    = document.getElementById("btnPauseTrans");
+            const btnPauseSound    = document.getElementById("btnPauseSound");
+            const btnPauseEffects  = document.getElementById("btnPauseEffects");
+            const btnPauseMusic    = document.getElementById("btnPauseMusic");
+            const btnPauseVib      = document.getElementById("btnPauseVib");
+            const btnAbs           = document.getElementById("btnAbs");
+            const btnTcs           = document.getElementById("btnTcs");
+            const btnAsm           = document.getElementById("btnAsm");
+            const btnRacingLine    = document.getElementById("btnRacingLine");
+            const btnAiGuide       = document.getElementById("btnAiGuide");
+            const btnResetRace     = document.getElementById("btnResetRace");
+            const btnPauseGarage   = document.getElementById("btnPauseGarage");
+            const mtPaddles        = document.getElementById("mtPaddles");
 
             function getCurrentWearMult() {
                 const s = sim.state.get("settings") || {};
                 return (typeof s.wearMult === "number" && Number.isFinite(s.wearMult) && s.wearMult >= 0) ? s.wearMult : 1;
             }
 
+            function buildTelemetrySnapshot() {
+                const trSpec = activeTrackSpec || trackRegistry.get(activeTrackId || "monza_gp") || {};
+                const vSpec = vehicleRegistry.get(activeVehId || sim.state.get("selectedVehicleId") || "ferrari_f40") || {};
+                const trackName = trSpec.name || "Autódromo Veloz GP";
+                const trackLenM = trSpec.lengthM || 5793;
+                const baseCarName = vSpec.name || [vSpec.maker, vSpec.model].filter(Boolean).join(" ") || "Ferrari F40";
+                const carName = `${baseCarName}${vSpec.year ? (" '" + String(vSpec.year).slice(-2)) : ""}`;
+                const savedBest = (typeof sim.state.getBestLap === "function")
+                    ? sim.state.getBestLap(trSpec.id, vSpec.id)
+                    : null;
+                const bestSec = (bestSessionLap !== null && savedBest && savedBest.timeSec > 0)
+                    ? Math.min(bestSessionLap, savedBest.timeSec)
+                    : (bestSessionLap !== null ? bestSessionLap : (savedBest && savedBest.timeSec > 0 ? savedBest.timeSec : null));
+                const maxKmh = Math.round(Math.max(sessionMaxSpeedKmh, (savedBest && savedBest.maxSpeedKmh) ? savedBest.maxSpeedKmh : 0));
+                const curLap = vehicle ? (vehicle.lap || 1) : 1;
+                const curLapSec = vehicle ? (vehicle.lapTime || 0) : 0;
+                const aiLvl = sim.state.get("aiRivalLevel") || "off";
+                const battle = (aiRival && vehicle) ? aiRival.getBattleStatus(vehicle) : { active: false };
+                return { trackName, trackLenM, carName, bestSec, maxKmh, curLap, curLapSec, aiLvl, battle };
+            }
+
+            function shareTelemetryWhatsApp() {
+                const snap = buildTelemetrySnapshot();
+                const bestStr = snap.bestSec !== null
+                    ? formatTime(snap.bestSec)
+                    : (snap.curLapSec > 2 ? `${formatTime(snap.curLapSec)} (en curso)` : "Sin vuelta cerrada aún");
+                let modeLine = "⏱ Modo: Jugador vs Contra Reloj";
+                if (snap.battle && snap.battle.active) {
+                    const gapAbs = Math.abs(snap.battle.gapSec || 0).toFixed(1);
+                    const sign = snap.battle.playerPos === 1 ? `-${gapAbs}s` : `+${gapAbs}s`;
+                    modeLine = `⚔ Modo: Jugador vs IA (${snap.battle.levelLabel}) · P${snap.battle.playerPos} (${sign})`;
+                }
+                const playUrl = "https://enzocestari.github.io/GTSIMULATOR/";
+                const msg = [
+                    "★ *GTsimulation • Telemetría Oficial*",
+                    `▸ Circuito: *${snap.trackName}* (${Number(snap.trackLenM).toLocaleString("es-AR")} m)`,
+                    `▸ Auto: *${snap.carName}*`,
+                    `⏱ Mejor Vuelta: *${bestStr}*`,
+                    `⚡ Vel. Máxima: *${snap.maxKmh} km/h*`,
+                    modeLine,
+                    "",
+                    "¿Podés bajar mi tiempo? Jugá gratis desde el celu:",
+                    playUrl
+                ].join("\n");
+
+                try {
+                    if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                        navigator.clipboard.writeText(msg).catch(() => {});
+                    }
+                } catch (e) {}
+
+                const waUrl = "https://api.whatsapp.com/send?text=" + encodeURIComponent(msg);
+                try {
+                    window.open(waUrl, "_blank", "noopener,noreferrer");
+                } catch (e) {
+                    window.location.href = waUrl;
+                }
+
+                if (btnShareWhatsApp) {
+                    const orig = btnShareWhatsApp.innerHTML;
+                    btnShareWhatsApp.innerHTML = "<span>✓ LISTO PARA WHATSAPP · COPIADO</span>";
+                    setTimeout(() => { btnShareWhatsApp.innerHTML = orig; }, 2200);
+                }
+            }
+
             function syncPauseModal() {
+                const snap = buildTelemetrySnapshot();
+                if (pauseTrackTitle) pauseTrackTitle.textContent = snap.trackName;
+                if (pauseCarTitle)   pauseCarTitle.textContent = snap.carName;
+                if (pauseModeTag) {
+                    pauseModeTag.textContent = snap.aiLvl !== "off"
+                        ? ("VS IA • " + (snap.battle.levelLabel || snap.aiLvl.toUpperCase()))
+                        : "CONTRA RELOJ";
+                }
+                if (pStatBest)   pStatBest.textContent = snap.bestSec !== null ? formatTime(snap.bestSec) : "--:--.-";
+                if (pStatMaxSpd) pStatMaxSpd.textContent = `${Math.round(sessionMaxSpeedKmh || snap.maxKmh)} km/h`;
+                if (pStatLap)    pStatLap.textContent = String(snap.curLap);
+                if (pStatPosLbl && pStatPos) {
+                    if (snap.battle && snap.battle.active) {
+                        pStatPosLbl.textContent = "VS IA";
+                        pStatPos.textContent = `P${snap.battle.playerPos}`;
+                        pStatPos.style.color = snap.battle.playerPos === 1 ? "#4ade80" : "#f87171";
+                    } else {
+                        pStatPosLbl.textContent = "GHOST";
+                        const hasGh = ghostMgr && ghostMgr.hasGhost();
+                        pStatPos.textContent = hasGh ? "ACTIVO" : "LISTO";
+                        pStatPos.style.color = "#38bdf8";
+                    }
+                }
+
+                // Selector en vivo de Rival IA (OFF / NOV / EXP / PRO)
+                const aiLvl = sim.state.get("aiRivalLevel") || "off";
+                if (btnPauseAiOff)  btnPauseAiOff.className  = "gt-seg-btn" + (aiLvl === "off"    ? " active" : "");
+                if (btnPauseAiEasy) btnPauseAiEasy.className = "gt-seg-btn" + (aiLvl === "easy"   ? " active easy" : "");
+                if (btnPauseAiMed)  btnPauseAiMed.className  = "gt-seg-btn" + (aiLvl === "medium" ? " active" : "");
+                if (btnPauseAiPro)  btnPauseAiPro.className  = "gt-seg-btn" + (aiLvl === "pro"    ? " active pro" : "");
+
+                const gOn = sim.state.get("ghostEnabled") !== false;
+                if (btnPauseGhost) {
+                    btnPauseGhost.textContent = gOn ? "ON" : "OFF";
+                    btnPauseGhost.classList.toggle("on", gOn);
+                }
+
                 const wm = getCurrentWearMult();
                 if (btnWearMult) {
                     btnWearMult.textContent = wm === 0 ? "OFF" : ("x" + wm);
                     btnWearMult.classList.toggle("on", wm > 0);
+                }
+                if (btnTeleportPit) {
+                    const pitOk = !!(trackMgr && trackMgr.pitConfig && trackMgr.pitConfig.enabled);
+                    btnTeleportPit.disabled = !pitOk;
+                    btnTeleportPit.style.opacity = pitOk ? "1" : "0.45";
                 }
 
                 const mode = sim.state.get("transmission") || "AT";
@@ -1686,6 +2058,36 @@
                 }
             }
             syncPauseModal();
+
+            if (btnShareWhatsApp) {
+                btnShareWhatsApp.addEventListener("click", () => {
+                    audio.playUiClick();
+                    shareTelemetryWhatsApp();
+                });
+            }
+
+            const bindPauseAiBtn = (btn, lvl) => {
+                if (!btn) return;
+                btn.addEventListener("click", () => {
+                    audio.playUiClick();
+                    sim.state.set("raceMode", lvl === "off" ? "time_trial" : "vs_ai", true);
+                    sim.state.set("aiRivalLevel", lvl, true);
+                    syncPauseModal();
+                });
+            };
+            bindPauseAiBtn(btnPauseAiOff,  "off");
+            bindPauseAiBtn(btnPauseAiEasy, "easy");
+            bindPauseAiBtn(btnPauseAiMed,  "medium");
+            bindPauseAiBtn(btnPauseAiPro,  "pro");
+
+            if (btnPauseGhost) {
+                btnPauseGhost.addEventListener("click", () => {
+                    audio.playUiClick();
+                    sim.state.set("ghostEnabled", sim.state.get("ghostEnabled") === false, true);
+                    syncPauseModal();
+                    syncHudVisibility();
+                });
+            }
 
             function setPaused(paused) {
                 isPaused = !!paused;
@@ -1753,6 +2155,7 @@
 
             if (btnTeleportPit) {
                 btnTeleportPit.addEventListener("click", () => {
+                    if (!trackMgr || !trackMgr.pitConfig || !trackMgr.pitConfig.enabled) return;
                     audio.playUiClick();
                     closePitUi();
                     if (vehicle && typeof vehicle.teleportToPitEntry === "function") {
@@ -1810,6 +2213,7 @@
                     audio.playUiClick();
                     recentLaps = [];
                     lastSeenLapSec = 0;
+                    sessionMaxSpeedKmh = 0;
                     lastBrakeAlert = null;
                     renderLapHistory();
                     syncReverseButton(false);
@@ -1817,6 +2221,22 @@
                     closePitUi();
                     sim.bus.emit("vehicle:reset");
                     setPaused(false);
+                });
+            }
+            if (btnPauseTracks) {
+                btnPauseTracks.addEventListener("click", () => {
+                    audio.playUiClick();
+                    isPaused = false;
+                    stopVibrationNow();
+                    clearWheelFeedback();
+                    hideBrakeAlertNow();
+                    closePitUi();
+                    if (pauseModal) pauseModal.classList.add("hidden");
+                    if (hudMenuModal) hudMenuModal.classList.add("hidden");
+                    if (typeof audio.setRaceAudioActive === "function") audio.setRaceAudioActive(false);
+                    stopRaceLoop();
+                    if (driveHud) driveHud.classList.add("hidden");
+                    openTrackSelector();
                 });
             }
             if (btnPauseGarage) {
@@ -1854,6 +2274,26 @@
                         _setText(gearEl, t.gear === -1 ? "R" : (t.gear === 0 ? "N" : String(t.gear)));
                         _setText(kmhEl, String(Math.round(t.speedKmh)));
                         updateRpmLedsAndAssists(t);
+                    }
+
+                    // Píldora en vivo de duelo vs Rival IA (P1/P2 + diferencia en segundos)
+                    if (aiBattlePill) {
+                        const battle = aiRival ? aiRival.getBattleStatus(vehicle) : null;
+                        if (battle && battle.active) {
+                            aiBattlePill.classList.remove("hidden");
+                            if (aiBattlePos) {
+                                _setText(aiBattlePos, "P" + battle.playerPos);
+                                aiBattlePos.classList.toggle("p2", battle.playerPos !== 1);
+                            }
+                            if (aiBattleLbl) _setText(aiBattleLbl, "IA " + battle.levelLabel);
+                            if (aiBattleGap) {
+                                const absS = Math.abs(battle.gapSec || 0).toFixed(1);
+                                _setText(aiBattleGap, battle.playerPos === 1 ? `-${absS}s` : `+${absS}s`);
+                                _setStyle(aiBattleGap, "color", battle.playerPos === 1 ? "#4ade80" : "#fb7185");
+                            }
+                        } else {
+                            aiBattlePill.classList.add("hidden");
+                        }
                     }
 
                     updatePitStatusHud(t);

@@ -2242,11 +2242,12 @@
             if (trackInfo) {
                 if (trackInfo.t > 0.45 && trackInfo.t < 0.60) this._passedHalfway = true;
                 if (this._passedHalfway && trackInfo.t < 0.05) {
-                    if (this.bestLap === null || this.lapTime < this.bestLap) this.bestLap = this.lapTime;
+                    const completedLapTime = this.lapTime;
+                    if (this.bestLap === null || completedLapTime < this.bestLap) this.bestLap = completedLapTime;
                     this.lap++;
                     this.lapTime = 0;
                     this._passedHalfway = false;
-                    this.ctx.bus.emit("race:lapCompleted", { lap: this.lap, bestLap: this.bestLap });
+                    this.ctx.bus.emit("race:lapCompleted", { lap: this.lap, lapTime: completedLapTime, bestLap: this.bestLap });
                 }
             }
 

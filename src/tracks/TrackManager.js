@@ -260,6 +260,9 @@
       }
 
       onStatus("Construyendo sectores y complejo de boxes...");
+      if (!this.usingGLB) {
+        this._buildProceduralVergeBySector(scene, spec);
+      }
       this._buildTerrainEmbankmentBySector(scene, spec);
       this._buildGuardrailsAndTecProBySector(scene);
 
@@ -757,18 +760,20 @@
         ramp = 1.0 - u * u;
       }
 
+      const isMonza = !this.currentSpec || this.currentSpec.id === "monza_gp";
       const d = Number.isFinite(distM) ? distM : 0;
-      const isFlat = (d >= 4965 && d <= 5445) || d < 280 || d > 5560;
+      const isFlat = isMonza && ((d >= 4965 && d <= 5445) || d < 280 || d > 5560);
       if (isFlat) {
         return 0.022 * ramp;
       }
 
       let h = 0.058 * ramp;
 
-      const inSausage =
+      const inSausage = isMonza && (
         (d >= 755 && d <= 925) ||
         (d >= 1845 && d <= 2015) ||
-        (d >= 3925 && d <= 4080);
+        (d >= 3925 && d <= 4080)
+      );
 
       if (inSausage && prog >= 0.28 && prog <= 0.92) {
         const su = (prog - 0.28) / 0.64;
@@ -1482,9 +1487,55 @@
     _buildFallbackTrack(scene, spec) {
       const wps = (spec.fallbackWaypoints || [[0, 0, 0], [0, 0, 500], [300, 0, 500], [300, 0, 0]])
         .map((p) => new BABYLON.Vector3(p[0], p[1], p[2]));
-      const pts = BABYLON.Curve3.CreateCatmullRomSpline(wps, 52, true).getPoints();
+      const subs = spec.splineSubdivisions || 52;
+      const pts = BABYLON.Curve3.CreateCatmullRomSpline(wps, subs, true).getPoints();
       pts.pop();
-      this._buildSamples(pts);
+
+      // Peralte suave natural según curvatura para circuitos procedurales (ej. Eau Rouge, Rainey, Curva do Sol)
+      let bk = null;
+      const bankScale = Number.isFinite(spec.bankingScale) ? spec.bankingScale : 0;
+      if (bankScale > 0 && pts.length >= 24) {
+        const pn = pts.length;
+        let lenEst = 0;
+        const dsEst = new Float32Array(pn);
+        for (let i = 1; i < pn; i++) {
+          lenEst += BABYLON.Vector3.Distance(pts[i - 1], pts[i]);
+          dsEst[i] = lenEst;
+        }
+        lenEst += BABYLON.Vector3.Distance(pts[pn - 1], pts[0]);
+        const stepM = Math.max(1.5, lenEst / pn);
+        const win = clamp(Math.round(16 / stepM), 2, 10);
+        const rawBk = new Float32Array(pn);
+
+        for (let i = 0; i < pn; i++) {
+          const dM = dsEst[i];
+          if (dM < 245 || dM > lenEst - 295) { rawBk[i] = 0; continue; }
+          const p0 = pts[(i - win + pn) % pn];
+          const p1 = pts[i];
+          const p2 = pts[(i + win) % pn];
+          const v1x = p1.x - p0.x, v1z = p1.z - p0.z;
+          const v2x = p2.x - p1.x, v2z = p2.z - p1.z;
+          const l1 = Math.hypot(v1x, v1z) || 1;
+          const l2 = Math.hypot(v2x, v2z) || 1;
+          const dot = clamp((v1x * v2x + v1z * v2z) / (l1 * l2), -1, 1);
+          const ang = Math.acos(dot);
+          const cross = v1x * v2z - v1z * v2x; // <0: curva derecha (+1), >0: curva izquierda (-1)
+          const kappa = ang / Math.max(4, win * stepM);
+          // Peralte interior más bajo, exterior más alto: curva derecha (+1) -> bankRad negativo (izq sube, der baja)
+          const sign = cross < 0 ? -1 : 1;
+          rawBk[i] = clamp(sign * kappa * 6.8 * bankScale, -0.075, 0.075);
+        }
+        const tmpBk = new Float32Array(pn);
+        for (let pass = 0; pass < 5; pass++) {
+          for (let i = 0; i < pn; i++) {
+            tmpBk[i] = rawBk[(i - 1 + pn) % pn] * 0.25 + rawBk[i] * 0.50 + rawBk[(i + 1) % pn] * 0.25;
+          }
+          rawBk.set(tmpBk);
+        }
+        bk = rawBk;
+      }
+
+      this._buildSamples(pts, null, bk);
 
       const sm = this.samples;
       const n = sm.length;
@@ -1494,15 +1545,18 @@
       for (let i = 0; i <= n; i++) {
         const s = sm[i % n];
         const d = i === n ? this.totalLength : s.dist;
+        const bankDy = Math.sin(s.bankRad || 0) * s.halfW;
         const lx = s.pos.x - s.right.x * s.halfW;
+        const ly = s.pos.y - bankDy + 0.03;
         const lz = s.pos.z - s.right.z * s.halfW;
         const rx = s.pos.x + s.right.x * s.halfW;
+        const ry = s.pos.y + bankDy + 0.03;
         const rz = s.pos.z + s.right.z * s.halfW;
         if (i < n) {
-          s.posL = new BABYLON.Vector3(lx, s.pos.y + 0.03, lz);
-          s.posR = new BABYLON.Vector3(rx, s.pos.y + 0.03, rz);
+          s.posL = new BABYLON.Vector3(lx, ly, lz);
+          s.posR = new BABYLON.Vector3(rx, ry, rz);
         }
-        pos.push(lx, s.pos.y + 0.03, lz, rx, s.pos.y + 0.03, rz);
+        pos.push(lx, ly, lz, rx, ry, rz);
         uvs.push(0, d / tm, 1, d / tm);
         if (i < n) {
           const b = i * 2;
@@ -1513,7 +1567,90 @@
       const mat = this._createAsphaltMaterial(scene, 1, 1);
       mat.backFaceCulling = false;
       this._buildStaticMesh(scene, "fbRoadMesh", pos, uvs, idx, mat, true);
+
+      // Pianos 3D FIA procedurales con paleta propia por circuito (Interlagos verde/amarillo, Spa rojo/amarillo, Laguna rojo/blanco)
+      this._buildProceduralKerbs(scene, spec);
       this.usingGLB = false;
+    }
+
+    _buildProceduralKerbs(scene, spec) {
+      const sm = this.samples;
+      const n = sm.length;
+      if (n < 10) return;
+      const colors = (spec && Array.isArray(spec.kerbColors) && spec.kerbColors.length >= 2)
+        ? spec.kerbColors
+        : ["#dc2626", "#f8fafc"];
+
+      const kTex = new BABYLON.DynamicTexture("gtProcKerbTex", { width: 128, height: 256 }, scene, true);
+      const kc = kTex.getContext();
+      kc.fillStyle = colors[0];
+      kc.fillRect(0, 0, 128, 128);
+      kc.fillStyle = colors[1];
+      kc.fillRect(0, 128, 128, 128);
+      // Desgaste sutil de goma en borde interior del piano
+      kc.fillStyle = "rgba(18, 22, 28, 0.22)";
+      kc.fillRect(0, 0, 18, 256);
+      kc.fillStyle = "rgba(0, 0, 0, 0.16)";
+      kc.fillRect(114, 0, 14, 256);
+      kTex.update(true);
+      this._upgradeTexture(kTex, 6);
+
+      const kMat = new BABYLON.PBRMaterial("gtProcKerbMat", scene);
+      kMat.albedoTexture = kTex;
+      kMat.metallic = 0.03;
+      kMat.roughness = 0.80;
+      kMat.environmentIntensity = 0.45;
+      kMat.backFaceCulling = false;
+      kMat.zOffset = -1.6;
+
+      const pos = [], uvs = [], idx = [];
+      let vOff = 0;
+
+      for (const sd of [-1, 1]) {
+        let inStrip = false;
+        let runStartIdx = -1;
+        for (let i = 0; i <= n; i++) {
+          const s = sm[i % n];
+          const active = i < n && (sd < 0 ? s.hasKerbL : s.hasKerbR);
+          if (active) {
+            if (!inStrip) {
+              inStrip = true;
+              runStartIdx = vOff;
+            }
+            const innerAbs = sd < 0 ? s.kerbInnerL : s.kerbInnerR;
+            const outerAbs = sd < 0 ? s.kerbOuterL : s.kerbOuterR;
+            const bankEdgeY = s.pos.y + Math.sin(s.bankRad || 0) * (sd * s.halfW);
+
+            const ix = s.pos.x + s.right.x * (sd * innerAbs);
+            const iz = s.pos.z + s.right.z * (sd * innerAbs);
+            const ox = s.pos.x + s.right.x * (sd * outerAbs);
+            const oz = s.pos.z + s.right.z * (sd * outerAbs);
+            const iy = bankEdgeY + 0.038;
+            const oy = bankEdgeY + 0.072;
+            const v = s.dist / 3.4;
+
+            if (sd > 0) {
+              pos.push(ix, iy, iz, ox, oy, oz);
+              uvs.push(0, v, 1, v);
+            } else {
+              pos.push(ox, oy, oz, ix, iy, iz);
+              uvs.push(1, v, 0, v);
+            }
+
+            if (vOff > runStartIdx) {
+              const b = (vOff - 1) * 2;
+              idx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3);
+            }
+            vOff++;
+          } else {
+            inStrip = false;
+          }
+        }
+      }
+
+      if (idx.length) {
+        this._buildStaticMesh(scene, "trkProcKerbs", pos, uvs, idx, kMat, true);
+      }
     }
 
     _hasKerbAt(dist, side) {
@@ -1607,6 +1744,10 @@
       if (!n) return;
 
       const tl = this.totalLength || 5793;
+      const isMonza = !this.currentSpec || this.currentSpec.id === "monza_gp";
+      const gZones = (!isMonza && this.currentSpec && Array.isArray(this.currentSpec.gravelZones))
+        ? this.currentSpec.gravelZones
+        : [];
       const rL = new Float32Array(n);
       const rR = new Float32Array(n);
       const tL = new Float32Array(n);
@@ -1616,13 +1757,24 @@
         const s = sm[i];
         const d = s.dist;
         let oL = 6.6, oR = 6.6, tl_ = false, tr_ = false;
-        if (d >= 750 && d <= 940)   { oL = 11.8; tl_ = true; }
-        if (d >= 1840 && d <= 2030) { oR = 11.2; tr_ = true; }
-        if (d >= 2165 && d <= 2365) { oL = 10.6; tl_ = true; }
-        if (d >= 2475 && d <= 2670) { oL = 10.6; tl_ = true; }
-        if (d >= 3900 && d <= 4150) { oR = 11.5; tr_ = true; }
-        if (d >= 4965 && d <= 5435) { oL = 13.5; tl_ = true; }
-        if (!s.hasPit && (d < 290 || d > tl - 220)) oR = 3.2;
+        if (isMonza) {
+          if (d >= 750 && d <= 940)   { oL = 11.8; tl_ = true; }
+          if (d >= 1840 && d <= 2030) { oR = 11.2; tr_ = true; }
+          if (d >= 2165 && d <= 2365) { oL = 10.6; tl_ = true; }
+          if (d >= 2475 && d <= 2670) { oL = 10.6; tl_ = true; }
+          if (d >= 3900 && d <= 4150) { oR = 11.5; tr_ = true; }
+          if (d >= 4965 && d <= 5435) { oL = 13.5; tl_ = true; }
+        } else {
+          for (let g = 0; g < gZones.length; g++) {
+            const gz = gZones[g];
+            if (d >= gz.distStart - 25 && d <= gz.distEnd + 25) {
+              const wide = Math.max(10.5, (gz.widthM || 7.5) + 3.2);
+              if (gz.side < 0) { oL = Math.max(oL, wide); tl_ = true; }
+              else             { oR = Math.max(oR, wide); tr_ = true; }
+            }
+          }
+        }
+        if (!s.hasPit && (d < 250 || d > tl - 210)) oR = 3.4;
 
         let bL = s.halfW + oL;
         let bR = s.halfW + oR;
@@ -2032,12 +2184,86 @@
     }
 
     // =========================================================================
+    // BANQUINAS INTERIORES CONTINUAS PARA CIRCUITOS PROCEDURALES (CERO HUECOS EN DESNIVEL)
+    // =========================================================================
+    _buildProceduralVergeBySector(scene, spec) {
+      const sm = this.samples;
+      const n = sm.length;
+      if (n < 10 || !this._sectors.length) return;
+
+      const mat = new BABYLON.PBRMaterial("gtProcVergeMat", scene);
+      mat.albedoTexture = this._createOrganicGrassTexture(scene, "gtProcVergeTex", spec.environment && spec.environment.groundColor);
+      mat.metallic = 0.0;
+      mat.roughness = 0.96;
+      mat.environmentIntensity = 0.42;
+      mat.backFaceCulling = false;
+
+      if (mat.detailMap) {
+        mat.detailMap.texture = this._getGrassDetailMap(scene);
+        mat.detailMap.isEnabled = true;
+        mat.detailMap.diffuseBlendLevel = 0.34;
+        mat.detailMap.bumpLevel = 0.38;
+        mat.detailMap.roughnessBlendLevel = 0.14;
+      }
+
+      const tileM = 10.0;
+      const st = Math.max(1, Math.floor(n / 420));
+      for (let si = 0; si < this._sectors.length; si++) {
+        const sec = this._sectors[si];
+        const kStart = sec.i0;
+        const kEnd = (si === this._sectors.length - 1) ? n : Math.min(n, sec.i1 + st);
+
+        for (const sd of [-1, 1]) {
+          const pos = [], uvs = [], idx = [];
+          let rw = 0;
+          for (let k = kStart; k <= kEnd; k += st) {
+            const kk = Math.min(k, kEnd);
+            const s = sm[kk % n];
+            const bankEdgeY = s.pos.y + Math.sin(s.bankRad || 0) * (sd * s.halfW);
+            const bD = sd < 0 ? s.barrierL : s.barrierR;
+            const inPitHere = s.hasPit && s.pitSide === sd;
+            const dIn = inPitHere ? Math.max(s.halfW + 0.5, s.pitOuter - 0.3) : Math.max(2.0, s.halfW - 0.30);
+            const dOut = Math.max(dIn + 1.5, bD + 1.2);
+            const yIn = bankEdgeY - 0.025;
+            const yOut = s.pos.y - 0.14;
+            const v = (kk === n ? this.totalLength : s.dist) / tileM;
+
+            pos.push(
+              s.pos.x + s.right.x * sd * dIn,  yIn,  s.pos.z + s.right.z * sd * dIn,
+              s.pos.x + s.right.x * sd * dOut, yOut, s.pos.z + s.right.z * sd * dOut
+            );
+            uvs.push(dIn / tileM, v, dOut / tileM, v);
+
+            if (rw > 0) {
+              const p0 = (rw - 1) * 2;
+              const p1 = rw * 2;
+              if (sd > 0) idx.push(p0, p0 + 1, p1, p1, p0 + 1, p1 + 1);
+              else        idx.push(p0, p1, p0 + 1, p1, p1 + 1, p0 + 1);
+            }
+            rw++;
+            if (kk === kEnd) break;
+          }
+          if (idx.length) {
+            const m = this._buildStaticMesh(scene, `trkVerge_S${si}_${sd < 0 ? "L" : "R"}`, pos, uvs, idx, mat, true);
+            this._registerSectorMesh(si, m);
+          }
+        }
+      }
+    }
+
+    // =========================================================================
     // CONSTRUCCIÓN SEGMENTADA POR SECTORES (TALUDES 1:1, ARMCO, TECPRO, PROPS Y ÁRBOLES)
     // =========================================================================
     _buildTerrainEmbankmentBySector(scene, spec) {
       const sm = this.samples;
       const n = sm.length;
       if (n < 10 || !this._sectors.length) return;
+
+      let minY = 0;
+      for (let i = 0; i < n; i++) {
+        if (sm[i].pos.y < minY) minY = sm[i].pos.y;
+      }
+      const floorY = Math.min(-0.50, minY - 0.60);
 
       const mat = new BABYLON.PBRMaterial("gtEmbMat", scene);
       mat.albedoTexture = this._createOrganicGrassTexture(scene, "gtEmbTex", spec.environment && spec.environment.groundColor);
@@ -2070,19 +2296,19 @@
             const bD = sd < 0 ? s.barrierL : s.barrierR;
             const pitOuterEdge = (s.hasPit && s.pitSide === sd) ? (s.pitOuter + 1.2) : (s.halfW + 1.2);
             const d0 = Math.max(pitOuterEdge, bD - 1.0);
-            const d1 = d0 + 22.0;
-            const d2 = d0 + 62.0;
+            const d1 = d0 + 24.0;
+            const d2 = d0 + 78.0;
             const y0 = s.pos.y - 0.14;
-            const y1 = Math.min(y0 - 0.35, Math.max(-0.45, y0 * 0.45));
+            const y1 = Math.min(y0 - 0.45, Math.max(floorY + 0.10, y0 * 0.55));
             const v = (kk === n ? this.totalLength : s.dist) / tileM;
             const u0 = d0 / tileM;
             const u1 = d1 / tileM;
             const u2 = d2 / tileM;
 
             pos.push(
-              s.pos.x + s.right.x * sd * d0, y0,    s.pos.z + s.right.z * sd * d0,
-              s.pos.x + s.right.x * sd * d1, y1,    s.pos.z + s.right.z * sd * d1,
-              s.pos.x + s.right.x * sd * d2, -0.50, s.pos.z + s.right.z * sd * d2
+              s.pos.x + s.right.x * sd * d0, y0,     s.pos.z + s.right.z * sd * d0,
+              s.pos.x + s.right.x * sd * d1, y1,     s.pos.z + s.right.z * sd * d1,
+              s.pos.x + s.right.x * sd * d2, floorY, s.pos.z + s.right.z * sd * d2
             );
             uvs.push(u0, v, u1, v, u2, v);
 
@@ -2266,9 +2492,14 @@
       const cx = (b.minX + b.maxX) * 0.5;
       const cz = (b.minZ + b.maxZ) * 0.5;
       const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) + 1400;
+      let minY = 0;
+      for (let i = 0; i < this.samples.length; i++) {
+        if (this.samples[i].pos.y < minY) minY = this.samples[i].pos.y;
+      }
+      const baseY = Math.min(-0.52, minY - 0.62);
 
       const ground = BABYLON.MeshBuilder.CreateGround("trkBaseGround", { width: span, height: span, subdivisions: 2 }, scene);
-      ground.position.set(cx, -0.52, cz);
+      ground.position.set(cx, baseY, cz);
       const gMat = new BABYLON.PBRMaterial("gtBaseGroundMat", scene);
       const gTex = this._createOrganicGrassTexture(scene, "gtBaseGrassTex", spec.environment && spec.environment.groundColor);
       const tiles = Math.max(48, Math.round(span / 14));
@@ -2303,7 +2534,16 @@
       if (!n || !this._sectors.length) return;
 
       const tl = this.totalLength || 5793;
-      const idxAtD = (d) => Math.floor((((d % tl) + tl) % tl / tl) * n) % n;
+      const idxAtD = (d) => {
+        const dn = ((d % tl) + tl) % tl;
+        let lo = 0, hi = n - 1;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (sm[mid].dist <= dn) lo = mid;
+          else hi = mid - 1;
+        }
+        return lo;
+      };
 
       const mkBoardMat = (lbl) => {
         const dt = new BABYLON.DynamicTexture("bm_" + lbl, { width: 256, height: 192 }, scene, true);

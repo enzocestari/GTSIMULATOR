@@ -432,50 +432,194 @@
             scene.clearColor = new BABYLON.Color4(0.055, 0.082, 0.145, 1.0);
             scene.skipPointerMovePicking = true;
 
-            // Domo liviano de estudio automotriz (SIN .freeze() prematuro para 100% compatibilidad WebGPU)
+            // 1. Domo panorámico de galería motorsport GT7 (DynamicTexture 1024x512, 0 KB extra, 100% WebGPU-safe)
             const dome = BABYLON.MeshBuilder.CreateSphere("srStudioDome", {
                 diameter: 34,
-                segments: 14,
+                segments: 20,
                 sideOrientation: BABYLON.Mesh.BACKSIDE
             }, scene);
             dome.isPickable = false;
+            const domeTex = new BABYLON.DynamicTexture("srDomeTex", { width: 1024, height: 512 }, scene, true);
+            const dc = domeTex.getContext();
+            const skyG = dc.createLinearGradient(0, 0, 0, 512);
+            skyG.addColorStop(0.00, "#050912");
+            skyG.addColorStop(0.28, "#0b1426");
+            skyG.addColorStop(0.46, "#162640");
+            skyG.addColorStop(0.51, "#223656");
+            skyG.addColorStop(0.55, "#0d1626");
+            skyG.addColorStop(1.00, "#04070e");
+            dc.fillStyle = skyG;
+            dc.fillRect(0, 0, 1024, 512);
+
+            // Paneles arquitectónicos sutiles de galería alrededor del horizonte
+            for (let x = 0; x < 1024; x += 64) {
+                dc.fillStyle = (x % 128 === 0) ? "rgba(255,255,255,0.035)" : "rgba(56,189,248,0.025)";
+                dc.fillRect(x + 6, 178, 52, 102);
+                dc.fillStyle = "rgba(0,0,0,0.22)";
+                dc.fillRect(x, 172, 3, 120);
+            }
+            // Franja luminosa panorámica del horizonte con sutil acento carmesí/cian motorsport
+            const horGlow = dc.createLinearGradient(0, 232, 0, 276);
+            horGlow.addColorStop(0.0, "rgba(56, 189, 248, 0.00)");
+            horGlow.addColorStop(0.45, "rgba(125, 176, 238, 0.24)");
+            horGlow.addColorStop(0.65, "rgba(225, 29, 72, 0.14)");
+            horGlow.addColorStop(1.0, "rgba(0, 0, 0, 0.00)");
+            dc.fillStyle = horGlow;
+            dc.fillRect(0, 232, 1024, 44);
+            // Línea fina LED horizontal en la pared de fondo
+            dc.fillStyle = "rgba(226, 240, 255, 0.34)";
+            dc.fillRect(0, 251, 1024, 2);
+            dc.fillStyle = "rgba(225, 29, 72, 0.42)";
+            dc.fillRect(120, 258, 220, 2);
+            dc.fillRect(680, 258, 220, 2);
+            domeTex.update(true);
+
             const domeMat = new BABYLON.PBRMaterial("srDomeMat", scene);
             domeMat.unlit = true;
-            domeMat.albedoColor = new BABYLON.Color3(0.10, 0.135, 0.21);
+            domeMat.albedoTexture = domeTex;
+            domeMat.albedoColor = BABYLON.Color3.White();
             domeMat.backFaceCulling = false;
             dome.material = domeMat;
 
-            // Piso satinado oscuro del showroom
-            const floor = BABYLON.MeshBuilder.CreateDisc("srStudioFloor", { radius: 13, tessellation: 32 }, scene);
+            // 2. Piso epóxico oscuro satinado con foco cenital radial y grilla técnica de plataforma GT7
+            const floor = BABYLON.MeshBuilder.CreateDisc("srStudioFloor", { radius: 14, tessellation: 48 }, scene);
             floor.rotation.x = Math.PI / 2;
             floor.position.y = -0.002;
             floor.isPickable = false;
+
+            const flTex = new BABYLON.DynamicTexture("srFloorTex", { width: 1024, height: 1024 }, scene, true);
+            const fc = flTex.getContext();
+            const radG = fc.createRadialGradient(512, 512, 48, 512, 512, 512);
+            radG.addColorStop(0.00, "#24344e");
+            radG.addColorStop(0.26, "#182438");
+            radG.addColorStop(0.54, "#0d1524");
+            radG.addColorStop(0.84, "#070c16");
+            radG.addColorStop(1.00, "#04070e");
+            fc.fillStyle = radG;
+            fc.fillRect(0, 0, 1024, 1024);
+
+            // Juntas sutiles de losa técnica de taller/galería
+            fc.strokeStyle = "rgba(148, 163, 184, 0.08)";
+            fc.lineWidth = 1.5;
+            for (let p = 64; p < 1024; p += 64) {
+                fc.beginPath(); fc.moveTo(p, 0); fc.lineTo(p, 1024); fc.stroke();
+                fc.beginPath(); fc.moveTo(0, p); fc.lineTo(1024, p); fc.stroke();
+            }
+            // Marcas radiales de calibración en torno a la plataforma giratoria
+            fc.strokeStyle = "rgba(186, 214, 255, 0.16)";
+            fc.lineWidth = 2;
+            fc.beginPath(); fc.arc(512, 512, 218, 0, Math.PI * 2); fc.stroke();
+            fc.strokeStyle = "rgba(225, 29, 72, 0.24)";
+            fc.lineWidth = 1.5;
+            fc.beginPath(); fc.arc(512, 512, 246, 0, Math.PI * 2); fc.stroke();
+            for (let a = 0; a < 36; a++) {
+                const ang = (a / 36) * Math.PI * 2;
+                const r0 = (a % 3 === 0) ? 204 : 210;
+                const r1 = 218;
+                fc.strokeStyle = (a % 9 === 0) ? "rgba(225, 29, 72, 0.45)" : "rgba(186, 214, 255, 0.18)";
+                fc.lineWidth = (a % 3 === 0) ? 2.2 : 1.2;
+                fc.beginPath();
+                fc.moveTo(512 + Math.cos(ang) * r0, 512 + Math.sin(ang) * r0);
+                fc.lineTo(512 + Math.cos(ang) * r1, 512 + Math.sin(ang) * r1);
+                fc.stroke();
+            }
+            flTex.update(true);
+
             const floorMat = new BABYLON.PBRMaterial("srFloorMat", scene);
-            floorMat.albedoColor = new BABYLON.Color3(0.048, 0.065, 0.10);
-            floorMat.metallic = 0.22;
-            floorMat.roughness = 0.38;
+            floorMat.albedoTexture = flTex;
+            floorMat.albedoColor = BABYLON.Color3.White();
+            floorMat.metallic = 0.24;
+            floorMat.roughness = 0.34;
             floor.material = floorMat;
 
-            // Anillo sutil de plataforma giratoria estilo GT7
-            const ring = BABYLON.MeshBuilder.CreateTorus("srRing", { diameter: 5.6, thickness: 0.022, tessellation: 44 }, scene);
-            ring.position.y = 0.003;
+            // Sombra de contacto suave bajo el auto para que asiente con peso real en el piso
+            const shTex = new BABYLON.DynamicTexture("srShadowTex", { width: 256, height: 256 }, scene, true);
+            const sc2 = shTex.getContext();
+            sc2.clearRect(0, 0, 256, 256);
+            const sg = sc2.createRadialGradient(128, 128, 22, 128, 128, 118);
+            sg.addColorStop(0.00, "rgba(0, 0, 0, 0.72)");
+            sg.addColorStop(0.55, "rgba(0, 0, 0, 0.38)");
+            sg.addColorStop(0.82, "rgba(0, 0, 0, 0.10)");
+            sg.addColorStop(1.00, "rgba(0, 0, 0, 0.00)");
+            sc2.fillStyle = sg;
+            sc2.fillRect(0, 0, 256, 256);
+            shTex.hasAlpha = true;
+            shTex.update(true);
+
+            const shMat = new BABYLON.PBRMaterial("srCarShadowMat", scene);
+            shMat.unlit = true;
+            shMat.albedoTexture = shTex;
+            shMat.albedoColor = BABYLON.Color3.White();
+            shMat.useAlphaFromAlbedoTexture = true;
+            shMat.transparencyMode = BABYLON.PBRMaterial.PBRMATERIAL_ALPHABLEND;
+            shMat.disableDepthWrite = true;
+            const carShadow = BABYLON.MeshBuilder.CreateGround("srCarShadow", { width: 3.4, height: 5.8, subdivisions: 1 }, scene);
+            carShadow.position.y = 0.002;
+            carShadow.material = shMat;
+            carShadow.isPickable = false;
+
+            // 3. Doble anillo LED de plataforma giratoria estilo GT7
+            const ring = BABYLON.MeshBuilder.CreateTorus("srRing", { diameter: 5.5, thickness: 0.024, tessellation: 56 }, scene);
+            ring.position.y = 0.004;
             ring.isPickable = false;
             const ringMat = new BABYLON.PBRMaterial("srRingMat", scene);
             ringMat.unlit = true;
-            ringMat.albedoColor = new BABYLON.Color3(0.28, 0.44, 0.68);
+            ringMat.albedoColor = new BABYLON.Color3(0.45, 0.76, 1.0);
             ring.material = ringMat;
 
-            // Softbox superior para reflejos automotrices en carrocería
+            const ringOuter = BABYLON.MeshBuilder.CreateTorus("srRingOuter", { diameter: 6.35, thickness: 0.014, tessellation: 56 }, scene);
+            ringOuter.position.y = 0.003;
+            ringOuter.isPickable = false;
+            const ringOuterMat = new BABYLON.PBRMaterial("srRingOuterMat", scene);
+            ringOuterMat.unlit = true;
+            ringOuterMat.albedoColor = new BABYLON.Color3(0.88, 0.16, 0.30);
+            ringOuter.material = ringOuterMat;
+
+            // 4. Columnas perimetrales de galería motorsport con tiras LED verticales (profundidad al girar 360°)
+            const pilMat = new BABYLON.PBRMaterial("srPillarMat", scene);
+            pilMat.albedoColor = new BABYLON.Color3(0.06, 0.08, 0.12);
+            pilMat.metallic = 0.55;
+            pilMat.roughness = 0.42;
+
+            const ledBlueMat = new BABYLON.PBRMaterial("srLedBlueMat", scene);
+            ledBlueMat.unlit = true;
+            ledBlueMat.albedoColor = new BABYLON.Color3(0.45, 0.78, 1.0);
+
+            const ledRedMat = new BABYLON.PBRMaterial("srLedRedMat", scene);
+            ledRedMat.unlit = true;
+            ledRedMat.albedoColor = new BABYLON.Color3(0.95, 0.16, 0.32);
+
+            const pillarCount = 8;
+            for (let i = 0; i < pillarCount; i++) {
+                const ang = (i / pillarCount) * Math.PI * 2 + Math.PI / 8;
+                const px = Math.cos(ang) * 10.6;
+                const pz = Math.sin(ang) * 10.6;
+                const pil = BABYLON.MeshBuilder.CreateBox("srPillar_" + i, { width: 0.52, height: 6.2, depth: 0.52 }, scene);
+                pil.position.set(px, 3.1, pz);
+                pil.rotation.y = -ang;
+                pil.material = pilMat;
+                pil.isPickable = false;
+
+                const strip = BABYLON.MeshBuilder.CreateBox("srPillarLed_" + i, { width: 0.06, height: 4.8, depth: 0.06 }, scene);
+                strip.position.set(Math.cos(ang) * 10.28, 2.75, Math.sin(ang) * 10.28);
+                strip.rotation.y = -ang;
+                strip.material = (i % 2 === 0) ? ledBlueMat : ledRedMat;
+                strip.isPickable = false;
+            }
+
+            // 5. Parrilla de barras LED cenitales tipo galería automotriz
             const sbMat = new BABYLON.PBRMaterial("srSoftboxMat", scene);
             sbMat.unlit = true;
-            sbMat.albedoColor = new BABYLON.Color3(2.4, 2.45, 2.55);
+            sbMat.albedoColor = new BABYLON.Color3(2.2, 2.3, 2.45);
             sbMat.backFaceCulling = false;
 
-            const sb1 = BABYLON.MeshBuilder.CreatePlane("srSB1", { width: 7.6, height: 2.2 }, scene);
-            sb1.position.set(0, 4.3, 0.4);
-            sb1.rotation.x = Math.PI / 2;
-            sb1.material = sbMat;
-            sb1.isPickable = false;
+            for (let b = -1; b <= 1; b++) {
+                const bar = BABYLON.MeshBuilder.CreatePlane("srSB_" + (b + 1), { width: b === 0 ? 7.4 : 6.2, height: b === 0 ? 0.52 : 0.28 }, scene);
+                bar.position.set(0, 4.35, b * 1.45);
+                bar.rotation.x = Math.PI / 2;
+                bar.material = sbMat;
+                bar.isPickable = false;
+            }
 
             // Iluminación directa de estudio en 3 puntos (visible siempre incluso antes del IBL)
             const hemi = new BABYLON.HemisphericLight("srHemi", new BABYLON.Vector3(0, 1, 0), scene);
@@ -1002,14 +1146,18 @@
 
             const prevRotY = this._turntable ? this._turntable.rotation.y : 0;
             const prevClear = this._studioScene.clearColor.clone();
-            const hideNames = new Set(["srStudioDome", "srStudioFloor", "srRing", "srSB1"]);
+            const carMeshes = new Set(
+                this._carRoot && typeof this._carRoot.getChildMeshes === "function"
+                    ? this._carRoot.getChildMeshes(false)
+                    : []
+            );
             const prevVis = [];
             this._isCapturingThumb = true;
             try {
                 if (this._turntable) this._turntable.rotation.y = 0;
                 this._studioScene.clearColor = new BABYLON.Color4(0, 0, 0, 0);
                 for (const m of this._studioScene.meshes) {
-                    if (hideNames.has(m.name)) {
+                    if (!carMeshes.has(m)) {
                         prevVis.push([m, m.isVisible]);
                         m.isVisible = false;
                     }
