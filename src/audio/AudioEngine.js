@@ -1145,21 +1145,28 @@
                 let div = 15.0;
                 let pulseMult = 0.75;
                 let resHz = 190;
-                if (this.engineProfile === "onoki_gt_v12_r01") {
+                let maxFiringHz = 760;
+                let rpmRef = 8500;
+                let filterBright = 1.0;
+                if (this.engineProfile === "gt_f1_apex") {
+                    // Motor 3.0L V10 Fórmula 1 (5 explosiones por revolución -> RPM/12 = 1.540 Hz a 18.500 RPM!)
+                    div = 12.0; pulseMult = 1.5; resHz = 420; maxFiringHz = 1680; rpmRef = 18500; filterBright = 1.55;
+                } else if (this.engineProfile === "onoki_gt_v12_r01") {
                     div = 10.0; pulseMult = 1.5; resHz = 310;
                 } else if (this.engineProfile === "onoki_street_gt" || this.engineProfile === "onoki_wr4_rally") {
                     div = 30.0; pulseMult = 1.5; resHz = 165;
                 } else if (this.engineProfile === "aston_vantage_gte") {
                     div = 15.0; pulseMult = 0.75; resHz = 145;
                 }
-                const firingHz = clamp(rpm / div, 42, 760);
-                this._safeSet(this.oscMain.frequency,  firingHz, 0.03);
-                this._safeSet(this.oscHarm.frequency,  firingHz * 2.0, 0.03);
-                this._safeSet(this.oscSub.frequency,   firingHz * 0.5, 0.03);
-                this._safeSet(this.oscPulse.frequency, firingHz * pulseMult, 0.03);
-                this._safeSet(this.exhaustRes.frequency, resHz + (rpm / 8500) * 140, 0.05);
-                this._safeSet(this.synthFilter.frequency, 320 + effThr * 1450 + (rpm / 8500) * 920, 0.04);
-                this._safeSet(this.synthBus.gain, 0.14 + effThr * 0.15, 0.05);
+                const firingHz = clamp(rpm / div, 42, maxFiringHz);
+                const rpmFrac = clamp(rpm / rpmRef, 0, 1.12);
+                this._safeSet(this.oscMain.frequency,  firingHz, 0.025);
+                this._safeSet(this.oscHarm.frequency,  firingHz * 2.0, 0.025);
+                this._safeSet(this.oscSub.frequency,   firingHz * 0.5, 0.025);
+                this._safeSet(this.oscPulse.frequency, firingHz * pulseMult, 0.025);
+                this._safeSet(this.exhaustRes.frequency, resHz + rpmFrac * (this.engineProfile === "gt_f1_apex" ? 560 : 140), 0.04);
+                this._safeSet(this.synthFilter.frequency, (320 + effThr * 1450 + rpmFrac * 1150) * filterBright, 0.035);
+                this._safeSet(this.synthBus.gain, (0.14 + effThr * 0.16) * (this.engineProfile === "gt_f1_apex" ? 1.12 : 1.0), 0.04);
             }
 
             // 2. Limitador de boxes discreto (14–18 Hz con filtro sincronizado + micro-petardeo grave)
@@ -1314,7 +1321,9 @@
 
                     if (dist < 115.0) {
                         const prox = 1.0 / (1.0 + Math.pow(dist / 13.5, 1.55));
-                        const aiRpm = clamp(ai._rpm || 1200, 950, 8600);
+                        const isF1Ai = !!(ai.vehicleSpec && ai.vehicleSpec.id === "gt_f1_apex");
+                        const isAstonAi = !!(ai.vehicleSpec && ai.vehicleSpec.id === "aston_vantage_gte");
+                        const aiRpm = clamp(ai._rpm || (isF1Ai ? 4200 : 1200), 950, isF1Ai ? 19200 : 8600);
                         const aiThr = clamp(ai._throttleCmd || 0, 0, 1);
                         const shiftDip = (ai._shiftTimer || 0) > 0 ? 0.36 : 1.0;
 
@@ -1331,20 +1340,20 @@
                         const closingMs = ((pvx - avx) * dx + (pvz - avz) * dz) * invD;
                         const doppler = clamp(1.0 + closingMs / 340.0, 0.85, 1.18);
 
-                        const isAstonAi = ai.vehicleSpec && ai.vehicleSpec.id === "aston_vantage_gte";
-                        const div = isAstonAi ? 15.4 : 14.2; // F40 V8 cigüeñal plano más agudo / Aston V8 más grave
-                        const firingHz = clamp((aiRpm / div) * doppler, 38, 820);
+                        const div = isF1Ai ? 12.0 : (isAstonAi ? 15.4 : 14.2); // F1 V10 18.5k RPM / F40 V8 / Aston V8
+                        const firingHz = clamp((aiRpm / div) * doppler, 38, isF1Ai ? 1680 : 820);
+                        const aiRpmFrac = clamp(aiRpm / (isF1Ai ? 18500 : 8200), 0, 1.12);
 
-                        this._safeSet(this.aiOscMain.frequency, firingHz, 0.03);
-                        this._safeSet(this.aiOscHarm.frequency, firingHz * (isAstonAi ? 1.5 : 2.0), 0.03);
-                        this._safeSet(this.aiOscSub.frequency,  firingHz * 0.5, 0.03);
-                        this._safeSet(this.aiRes.frequency, (isAstonAi ? 145 : 205) + (aiRpm / 8200) * 145, 0.05);
+                        this._safeSet(this.aiOscMain.frequency, firingHz, 0.025);
+                        this._safeSet(this.aiOscHarm.frequency, firingHz * (isAstonAi ? 1.5 : (isF1Ai ? 1.5 : 2.0)), 0.025);
+                        this._safeSet(this.aiOscSub.frequency,  firingHz * 0.5, 0.025);
+                        this._safeSet(this.aiRes.frequency, (isF1Ai ? 420 : (isAstonAi ? 145 : 205)) + aiRpmFrac * (isF1Ai ? 540 : 145), 0.04);
 
                         // Absorción atmosférica por distancia: cerca suena filoso/presente, lejos más grave/cálido
-                        const airBright = 420 + prox * (1350 + aiThr * 1450) + (aiRpm / 8200) * 650 * prox;
-                        this._safeSet(this.aiFilter.frequency, clamp(airBright, 320, 4200), 0.04);
+                        const airBright = (isF1Ai ? 650 : 420) + prox * (1450 + aiThr * 1650) + aiRpmFrac * (isF1Ai ? 1450 : 650) * prox;
+                        this._safeSet(this.aiFilter.frequency, clamp(airBright, 320, isF1Ai ? 5800 : 4200), 0.035);
 
-                        const targetVol = clamp(prox * (0.14 + aiThr * 0.16) * shiftDip, 0.0, 0.30);
+                        const targetVol = clamp(prox * (0.14 + aiThr * 0.16) * shiftDip * (isF1Ai ? 1.12 : 1.0), 0.0, 0.34);
                         this._safeSet(this.aiGain.gain, targetVol, 0.035);
 
                         // Paneo estéreo izquierda/derecha según posición del rival respecto a tu auto

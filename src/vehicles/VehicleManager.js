@@ -489,8 +489,9 @@
             this.nodes.pedalGas    = toEuler(find(STD.nodes.pedalGas));
             this.nodes.pedalBrake  = toEuler(find(STD.nodes.pedalBrake));
 
+            const isF1 = !!(this.currentSpec && this.currentSpec.id === "gt_f1_apex");
             if (this.nodes.bodySusp) {
-                this.baseBodyY = this.nodes.bodySusp.position.y + 0.042;
+                this.baseBodyY = this.nodes.bodySusp.position.y + (isF1 ? 0.0 : 0.042);
                 this.nodes.bodySusp.position.y = this.baseBodyY;
             }
 
@@ -518,16 +519,20 @@
                 this.nodes.rotors[i] = rotor;
 
                 if (hub) {
-                    if (i < 2) {
-                        hub.position.x *= 0.972;
-                        hub.position.y -= 0.018;
-                    } else {
-                        hub.position.y -= 0.015;
+                    if (!isF1) {
+                        if (i < 2) {
+                            hub.position.x *= 0.972;
+                            hub.position.y -= 0.018;
+                        } else {
+                            hub.position.y -= 0.015;
+                        }
                     }
                     this.baseHubY[i] = hub.position.y;
                 }
-                if (wheel) wheel.scaling.set(0.91, 0.91, 0.91);
-                if (rotor) rotor.scaling.set(0.91, 0.91, 0.91);
+                if (!isF1) {
+                    if (wheel) wheel.scaling.set(0.91, 0.91, 0.91);
+                    if (rotor) rotor.scaling.set(0.91, 0.91, 0.91);
+                }
             }
 
             Object.keys(STD.sockets).forEach((k) => { this.sockets[k] = find(STD.sockets[k]); });

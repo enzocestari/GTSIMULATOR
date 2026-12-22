@@ -6,7 +6,7 @@
 (function (GT) {
     "use strict";
 
-    const ALLOWED_VEHICLE_IDS = new Set(["ferrari_f40", "aston_vantage_gte"]);
+    const ALLOWED_VEHICLE_IDS = new Set(["ferrari_f40", "aston_vantage_gte", "gt_f1_apex"]);
 
     class VehicleShowroom {
         constructor(options = {}) {
@@ -109,17 +109,18 @@
             }
 
             const filtered = specs.filter((s) => s && ALLOWED_VEHICLE_IDS.has(s.id));
-            const order = { ferrari_f40: 0, aston_vantage_gte: 1 };
+            const order = { ferrari_f40: 0, aston_vantage_gte: 1, gt_f1_apex: 2 };
             filtered.sort((a, b) => (order[a.id] ?? 9) - (order[b.id] ?? 9));
 
             this._catalog = filtered.map((spec) => {
                 const isAston = spec.id === "aston_vantage_gte";
+                const isF1 = spec.id === "gt_f1_apex";
                 return {
                     id: spec.id,
                     spec,
-                    maker: spec.maker || (isAston ? "Aston Martin" : "Ferrari"),
-                    model: spec.model || (isAston ? "Vantage GTE" : "F40"),
-                    year: spec.year || (isAston ? 2020 : 1987)
+                    maker: spec.maker || (isF1 ? "GT Apex" : (isAston ? "Aston Martin" : "Ferrari")),
+                    model: spec.model || (isF1 ? "F1-26 V10" : (isAston ? "Vantage GTE" : "F40")),
+                    year: spec.year || (isF1 ? 2026 : (isAston ? 2020 : 1987))
                 };
             });
 
@@ -1149,9 +1150,9 @@
                     carRoot.position.x -= (minX + maxX) * 0.5;
                     carRoot.position.z -= (minZ + maxZ) * 0.5;
                     const carW = Math.max(1.75, Math.min(2.55, maxX - minX));
-                    const carL = Math.max(3.90, Math.min(5.25, maxZ - minZ));
-                    if (this._carShadowBroad) this._carShadowBroad.scaling.set(carW * 1.54, 1.0, carL * 1.32);
-                    if (this._carShadowTight) this._carShadowTight.scaling.set(carW * 1.12, 1.0, carL * 1.05);
+                    const carL = Math.max(3.90, Math.min(5.75, maxZ - minZ));
+                    if (this._carShadowBroad) this._carShadowBroad.scaling.set(carW * 1.48, 1.0, carL * 1.24);
+                    if (this._carShadowTight) this._carShadowTight.scaling.set(carW * 1.08, 1.0, carL * 1.02);
                 }
 
                 this._carRoot = carRoot;
@@ -1160,11 +1161,12 @@
                     this._turntable.computeWorldMatrix(true);
                 }
                 this._spinVel = 0;
+                const isF1 = vehicleId === "gt_f1_apex";
                 if (this._studioCam) {
                     this._studioCam.alpha = -Math.PI * 0.5;
-                    this._studioCam.beta = Math.PI * 0.491;
-                    this._studioCam.radius = 7.75;
-                    this._studioCam.target.set(0.0, 0.88, 0.0);
+                    this._studioCam.beta = isF1 ? (Math.PI * 0.486) : (Math.PI * 0.491);
+                    this._studioCam.radius = isF1 ? 8.35 : 7.75;
+                    this._studioCam.target.set(0.0, isF1 ? 0.84 : 0.88, 0.0);
                 }
 
                 if (showLoader && this.onShowLoading) {
@@ -1213,10 +1215,11 @@
                     const kids = this._carRoot.getChildMeshes(false);
                     for (const km of kids) km.computeWorldMatrix(true);
                 }
+                const isF1 = vehicleId === "gt_f1_apex";
                 this._thumbCam.alpha = Math.PI * 0.28;
-                this._thumbCam.beta = Math.PI * 0.425;
-                this._thumbCam.radius = 5.35;
-                this._thumbCam.target.set(0.0, 0.56, 0.0);
+                this._thumbCam.beta = isF1 ? (Math.PI * 0.41) : (Math.PI * 0.425);
+                this._thumbCam.radius = isF1 ? 6.20 : 5.35;
+                this._thumbCam.target.set(0.0, isF1 ? 0.46 : 0.56, 0.0);
                 this._thumbCam.layerMask = 0x0FFFFFFF;
                 this._thumbCam.getViewMatrix(true);
                 this._studioScene.clearColor = new BABYLON.Color4(0, 0, 0, 0);
@@ -1356,7 +1359,7 @@
 
             const defaultPaint = (item.spec.modelAsset && item.spec.modelAsset.defaultPaintId)
                 ? item.spec.modelAsset.defaultPaintId
-                : (item.id === "aston_vantage_gte" ? "factory_livery" : "rosso_corsa");
+                : ((item.id === "aston_vantage_gte" || item.id === "gt_f1_apex") ? "factory_livery" : "rosso_corsa");
 
             if (this.state) {
                 this.state.set("selectedVehicleId", item.id, true);

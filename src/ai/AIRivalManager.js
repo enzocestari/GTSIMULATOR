@@ -461,9 +461,10 @@
             });
 
             let foundGT7Hubs = 0;
+            const isF1Rig = !!(this.vehicleSpec && this.vehicleSpec.id === "gt_f1_apex");
             if (STD && STD.nodes) {
                 const bodySusp = toEuler(find(STD.nodes.bodySuspension));
-                if (bodySusp) bodySusp.position.y += 0.042;
+                if (bodySusp && !isF1Rig) bodySusp.position.y += 0.042;
                 for (let i = 0; i < 4; i++) {
                     const hub = toEuler(find(STD.nodes.wheelHubs[i]));
                     const wheel = toEuler(find(STD.nodes.wheels[i]));
@@ -473,12 +474,16 @@
                     this._rotors[i] = rotor;
                     if (hub) {
                         foundGT7Hubs++;
-                        if (i < 2) { hub.position.x *= 0.972; hub.position.y -= 0.018; }
-                        else       { hub.position.y -= 0.015; }
+                        if (!isF1Rig) {
+                            if (i < 2) { hub.position.x *= 0.972; hub.position.y -= 0.018; }
+                            else       { hub.position.y -= 0.015; }
+                        }
                         this._baseHubY[i] = hub.position.y;
                     }
-                    if (wheel) wheel.scaling.set(0.91, 0.91, 0.91);
-                    if (rotor) rotor.scaling.set(0.91, 0.91, 0.91);
+                    if (!isF1Rig) {
+                        if (wheel) wheel.scaling.set(0.91, 0.91, 0.91);
+                        if (rotor) rotor.scaling.set(0.91, 0.91, 0.91);
+                    }
                 }
             }
             this._isGT7Rig = foundGT7Hubs >= 2;
@@ -490,7 +495,7 @@
                 if (!m.material || !(m.material instanceof BABYLON.PBRMaterial)) return;
                 const origMat = m.material;
                 const nm = origMat.name || "";
-                const isPaint = STD && STD.materials && matchMat(nm, STD.materials.paint);
+                const isPaint = (STD && STD.materials && matchMat(nm, STD.materials.paint)) || nm === "Mat_CarPaint" || nm === "Mat_F1_Livery";
                 const isBrake = STD && STD.materials && matchMat(nm, STD.materials.brakeLight);
                 const isRotF  = STD && STD.materials && matchMat(nm, STD.materials.rotorFront);
                 const isRotR  = STD && STD.materials && matchMat(nm, STD.materials.rotorRear);
@@ -723,8 +728,8 @@
             if (!preset) return;
 
             if (this._paintMat) {
-                const isAston = this.vehicleSpec && this.vehicleSpec.id === "aston_vantage_gte";
-                if (isAston && this._paintMat.albedoTexture) {
+                const isTexturedLivery = !!(this.vehicleSpec && (this.vehicleSpec.id === "aston_vantage_gte" || this.vehicleSpec.id === "gt_f1_apex"));
+                if (isTexturedLivery && this._paintMat.albedoTexture) {
                     const [r, g, b] = preset.astonTint;
                     this._paintMat.albedoColor = new BABYLON.Color3(r, g, b);
                 } else {

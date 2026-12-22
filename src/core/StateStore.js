@@ -5,7 +5,7 @@
     "use strict";
 
     const STORAGE_KEY = "gtsim_state_v2";
-    const ALLOWED_VEHICLES = ["ferrari_f40", "aston_vantage_gte"];
+    const ALLOWED_VEHICLES = ["ferrari_f40", "aston_vantage_gte", "gt_f1_apex"];
     const ALLOWED_TRACKS = ["monza_gp", "interlagos_gp", "laguna_seca", "spa_gp"];
     const ALLOWED_RACE_MODES = ["time_trial", "vs_ai"];
     const ALLOWED_AI_LEVELS = ["off", "easy", "medium", "pro"];
@@ -65,7 +65,7 @@
                 const safeTid = ALLOWED_TRACKS.includes(parsed.selectedTrackId)
                     ? parsed.selectedTrackId
                     : "monza_gp";
-                const safePaint = safeVid === "aston_vantage_gte" ? "factory_livery" : "rosso_corsa";
+                const safePaint = (safeVid === "aston_vantage_gte" || safeVid === "gt_f1_apex") ? "factory_livery" : "rosso_corsa";
                 let safeRaceMode = ALLOWED_RACE_MODES.includes(parsed.raceMode)
                     ? parsed.raceMode
                     : base.raceMode;

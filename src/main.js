@@ -9,7 +9,7 @@
 (function (GT) {
     "use strict";
 
-    const ALLOWED_VEHICLES = new Set(["ferrari_f40", "aston_vantage_gte"]);
+    const ALLOWED_VEHICLES = new Set(["ferrari_f40", "aston_vantage_gte", "gt_f1_apex"]);
     const WEAR_MULT_CYCLE = [1, 5, 10, 0];
 
     function clamp(v, min, max) {
@@ -1614,6 +1614,58 @@
                             sim.camera.position.copyFrom(_tmpEye);
                             sim.camera.setTarget(_tmpLook);
                         }
+                    } else if (activeVehId === "gt_f1_apex" && mode && vehicle.chassisNode && sim.camera) {
+                        // Ocultar casco del piloto en vista Cabina para visión 100% despejada sobre volante LCD y Halo
+                        const wantHelmetVis = (mode.id !== "cockpit");
+                        if (vehMgr && vehMgr.visualAnchor && typeof vehMgr.visualAnchor.getChildMeshes === "function") {
+                            const kids = vehMgr.visualAnchor.getChildMeshes(false);
+                            for (let ki = 0; ki < kids.length; ki++) {
+                                const km = kids[ki];
+                                if (km && km.name && km.name.indexOf("Body_Interior") !== -1) {
+                                    if (km.isVisible !== wantHelmetVis) km.isVisible = wantHelmetVis;
+                                }
+                            }
+                        }
+                        if (mode.id === "cockpit") {
+                            const sw = (vehMgr && vehMgr.nodes && vehMgr.nodes.steeringWheel) ? vehMgr.nodes.steeringWheel : null;
+                            if (sw && (!sw.isDisposed || !sw.isDisposed())) {
+                                const q = vehicle.chassisNode.rotationQuaternion || BABYLON.Quaternion.Identity();
+                                q.toRotationMatrix(_tmpMat);
+                                BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Z, _tmpMat, _tmpFwd);
+                                BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Y, _tmpMat, _tmpUp);
+
+                                const anchor = sw.getAbsolutePosition();
+                                _tmpEye.copyFrom(anchor)
+                                    .addInPlace(_tmpFwd.scale(-0.34))
+                                    .addInPlace(_tmpUp.scale(0.185));
+                                const pitchRad = -4.2 * Math.PI / 180;
+                                _tmpLook.copyFrom(_tmpEye)
+                                    .addInPlace(_tmpFwd.scale(Math.cos(pitchRad) * 18.0))
+                                    .addInPlace(_tmpUp.scale(Math.sin(pitchRad) * 18.0));
+
+                                sim.camera.position.copyFrom(_tmpEye);
+                                sim.camera.setTarget(_tmpLook);
+                                sim.camera.fov = 0.94;
+                            }
+                        } else if (mode.id === "hood") {
+                            // Cámara T-Cam oficial F1 sobre el airbox mirando el Halo, casco blanco/dorado y ruedas delanteras
+                            const q = vehicle.chassisNode.rotationQuaternion || BABYLON.Quaternion.Identity();
+                            q.toRotationMatrix(_tmpMat);
+                            BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Z, _tmpMat, _tmpFwd);
+                            BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Y, _tmpMat, _tmpUp);
+
+                            _tmpEye.copyFrom(vehicle.chassisNode.position)
+                                .addInPlace(_tmpUp.scale(0.46))
+                                .addInPlace(_tmpFwd.scale(-0.32));
+                            const pitchRad = -6.8 * Math.PI / 180;
+                            _tmpLook.copyFrom(_tmpEye)
+                                .addInPlace(_tmpFwd.scale(Math.cos(pitchRad) * 18.0))
+                                .addInPlace(_tmpUp.scale(Math.sin(pitchRad) * 18.0));
+
+                            sim.camera.position.copyFrom(_tmpEye);
+                            sim.camera.setTarget(_tmpLook);
+                            sim.camera.fov = 0.94;
+                        }
                     }
                 }
             });
@@ -1725,7 +1777,7 @@
                     const spec = vehicleRegistry.get(vid) || vehicleRegistry.get("ferrari_f40");
                     const paintId = (spec.modelAsset && spec.modelAsset.defaultPaintId)
                         ? spec.modelAsset.defaultPaintId
-                        : (vid === "aston_vantage_gte" ? "factory_livery" : "rosso_corsa");
+                        : ((vid === "aston_vantage_gte" || vid === "gt_f1_apex") ? "factory_livery" : "rosso_corsa");
 
                     sim.state.set("selectedVehicleId", vid, true);
                     sim.state.set("selectedPaintId", paintId, true);
