@@ -115,9 +115,67 @@
             this._sunUp = BABYLON.Vector3.Cross(this.sunDir, this._sunRight).normalize();
 
             this._shadowCasters = new Set();
+            this._frozenStaticMats = new Set();
+            this._freezeGen = 0;
             this._ecoThermalMode = true;
             this._lastClientW = 0;
             this._lastClientH = 0;
+        }
+
+        getMaxAnisotropy() {
+            const id = this.currentPreset ? this.currentPreset.id : "high";
+            if (id === "low") return 2;
+            if (id === "medium") return 4;
+            if (id === "ultra") return 8;
+            return 6;
+        }
+
+        unfreezeStaticMaterials() {
+            this._freezeGen++;
+            for (const mat of this._frozenStaticMats) {
+                try {
+                    if (mat && mat.isFrozen) mat.unfreeze();
+                } catch (e) {}
+            }
+            this._frozenStaticMats.clear();
+        }
+
+        _isWebGPUEngine() {
+            const eng = this.engine;
+            return !!(eng && (eng.isWebGPU || (eng.constructor && eng.constructor.name === "WebGPUEngine")));
+        }
+
+        freezeStaticMaterialsAfterReady(scene = this.scene) {
+            if (!scene || !Array.isArray(scene.materials)) return;
+            // En WebGPU (Android Chrome moderno), congelar PBRMaterials rompe bind groups cuando cambian IBL/sombras
+            if (this._isWebGPUEngine()) return;
+            const gen = ++this._freezeGen;
+            const doFreeze = () => {
+                if (gen !== this._freezeGen || !this.scene || this.scene.isDisposed) return;
+                // Esperar 2 cuadros completos renderizados para seguridad WebGL2
+                requestAnimationFrame(() => {
+                    if (gen !== this._freezeGen || !this.scene || this.scene.isDisposed) return;
+                    requestAnimationFrame(() => {
+                        if (gen !== this._freezeGen || !this.scene || this.scene.isDisposed) return;
+                        const mats = this.scene.materials || [];
+                        for (let i = 0; i < mats.length; i++) {
+                            const mat = mats[i];
+                            if (!mat || mat.isFrozen) continue;
+                            if (mat.metadata && mat.metadata.gtStaticFreezable) {
+                                try {
+                                    mat.freeze();
+                                    this._frozenStaticMats.add(mat);
+                                } catch (e) {}
+                            }
+                        }
+                    });
+                });
+            };
+            try {
+                scene.executeWhenReady(doFreeze);
+            } catch (e) {
+                doFreeze();
+            }
         }
 
         init(camera) {
@@ -251,7 +309,6 @@
             skyMat.backFaceCulling = false;
             skyMat.fogEnabled = false;
             skyMat.disableDepthWrite = true;
-            skyMat.freeze();
             this.skyDome.material = skyMat;
 
             this.sunDisc = BABYLON.MeshBuilder.CreateSphere("gtSunDisc", {
@@ -270,7 +327,6 @@
             sunMat.albedoColor = new BABYLON.Color3(2.4, 2.05, 1.50);
             sunMat.fogEnabled = false;
             sunMat.disableDepthWrite = true;
-            sunMat.freeze();
             this.sunDisc.material = sunMat;
 
             // Luz hemisférica contenida para mantener profundidad real de sombras sobre el asfalto
@@ -306,20 +362,125 @@
             this.rimLight.intensity = 0.36;
         }
 
+        refreshEnvironmentIBL() {
+            // El cubemap IBL ahora se hornea determinísticamente en CPU (RawCubeTexture RGBA8): siempre listo en el cuadro 0
+        }
+
+        _createSkyEnvTexture(scene, size = 64) {
+            if (!BABYLON.RawCubeTexture || !scene) return null;
+            const sz = Math.max(32, Math.min(128, size | 0));
+            const sunToSky = this.sunDir.scale(-1).normalize();
+            const horR = 0.58, horG = 0.70, horB = 0.84;
+            const lerp = (a, b, t) => a + (b - a) * t;
+            const smooth = (e0, e1, x) => {
+                const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+                return t * t * (3 - 2 * t);
+            };
+            const toSrgbByte = (lin) => {
+                const v = Math.max(0, Math.min(1, lin));
+                return Math.round(Math.pow(v, 1 / 2.2) * 255);
+            };
+
+            const faceDirs = [
+                (s, t) => [ 1, -t, -s],
+                (s, t) => [-1, -t,  s],
+                (s, t) => [ s,  1,  t],
+                (s, t) => [ s, -1, -t],
+                (s, t) => [ s, -t,  1],
+                (s, t) => [-s, -t, -1]
+            ];
+
+            const sh = (BABYLON.SphericalHarmonics && BABYLON.SphericalPolynomial) ? new BABYLON.SphericalHarmonics() : null;
+            const tmpDir = sh ? new BABYLON.Vector3() : null;
+            const tmpCol = sh ? new BABYLON.Color3() : null;
+            let shWeightSum = 0;
+            const shStep = Math.max(1, Math.floor(sz / 16));
+
+            const faces = faceDirs.map((toDir) => {
+                const data = new Uint8Array(sz * sz * 4);
+                for (let y = 0; y < sz; y++) {
+                    const tv = (2 * y + 1) / sz - 1;
+                    for (let x = 0; x < sz; x++) {
+                        const su = (2 * x + 1) / sz - 1;
+                        const d = toDir(su, tv);
+                        const len = Math.hypot(d[0], d[1], d[2]) || 1;
+                        const nx = d[0] / len;
+                        const ny = d[1] / len;
+                        const nz = d[2] / len;
+
+                        let r, g, b;
+                        if (ny >= 0) {
+                            const tMid = smooth(0.0, 0.24, ny);
+                            const tZen = smooth(0.18, 0.78, ny);
+                            r = lerp(horR, 0.20, tMid);
+                            g = lerp(horG, 0.46, tMid);
+                            b = lerp(horB, 0.84, tMid);
+                            r = lerp(r, 0.08, tZen);
+                            g = lerp(g, 0.20, tZen);
+                            b = lerp(b, 0.48, tZen);
+                        } else {
+                            const tGnd = smooth(0.0, -0.35, ny);
+                            r = lerp(horR * 0.72, 0.14, tGnd);
+                            g = lerp(horG * 0.72, 0.19, tGnd);
+                            b = lerp(horB * 0.68, 0.15, tGnd);
+                        }
+
+                        const sunDot = Math.max(0, nx * sunToSky.x + ny * sunToSky.y + nz * sunToSky.z);
+                        const halo = Math.pow(sunDot, 14) * 0.28 + Math.pow(sunDot, 72) * 0.85;
+                        const lr = Math.min(1.0, r + halo * 1.00);
+                        const lg = Math.min(1.0, g + halo * 0.90);
+                        const lb = Math.min(1.0, b + halo * 0.72);
+
+                        const o = (y * sz + x) * 4;
+                        data[o]     = toSrgbByte(lr);
+                        data[o + 1] = toSrgbByte(lg);
+                        data[o + 2] = toSrgbByte(lb);
+                        data[o + 3] = 255;
+
+                        if (sh && (x % shStep === 0) && (y % shStep === 0)) {
+                            const w = 1.0 / Math.pow(1 + su * su + tv * tv, 1.5);
+                            tmpDir.set(nx, ny, nz);
+                            tmpCol.set(lr, lg, lb);
+                            sh.addLight(tmpDir, tmpCol, w);
+                            shWeightSum += w;
+                        }
+                    }
+                }
+                return data;
+            });
+
+            const fmt = (BABYLON.Constants && BABYLON.Constants.TEXTUREFORMAT_RGBA !== undefined)
+                ? BABYLON.Constants.TEXTUREFORMAT_RGBA : 5;
+            const typ = (BABYLON.Constants && BABYLON.Constants.TEXTURETYPE_UNSIGNED_BYTE !== undefined)
+                ? BABYLON.Constants.TEXTURETYPE_UNSIGNED_BYTE : 0;
+            const samp = (BABYLON.Constants && BABYLON.Constants.TEXTURE_TRILINEAR_SAMPLINGMODE !== undefined)
+                ? BABYLON.Constants.TEXTURE_TRILINEAR_SAMPLINGMODE : 3;
+
+            const tex = new BABYLON.RawCubeTexture(scene, faces, sz, fmt, typ, true, false, samp);
+            tex.name = "gtSkyEnvCube";
+            tex.gammaSpace = true;
+            if (sh && shWeightSum > 0) {
+                sh.scaleInPlace((Math.PI * 4) / shWeightSum);
+                sh.convertIncidentRadianceToIrradiance();
+                tex.sphericalPolynomial = BABYLON.SphericalPolynomial.FromHarmonics(sh);
+            }
+            return tex;
+        }
+
         _rebuildEnvironmentIBL(size, intensity) {
             if (this.envProbe) {
                 try { this.envProbe.dispose(); } catch (e) {}
                 this.envProbe = null;
             }
             try {
-                const probe = new BABYLON.ReflectionProbe("gtEnvProbe", size, this.scene, true);
-                probe.renderList.push(this.skyDome, this.sunDisc);
-                probe.refreshRate = BABYLON.RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
-                this.envProbe = probe;
-                this.scene.environmentTexture = probe.cubeTexture;
-                this.scene.environmentIntensity = intensity;
+                const tex = this._createSkyEnvTexture(this.scene, Math.min(64, size || 64));
+                if (tex) {
+                    this.envProbe = tex;
+                    this.scene.environmentTexture = tex;
+                    this.scene.environmentIntensity = intensity;
+                }
             } catch (e) {
-                console.warn("[GraphicsManager] IBL probe no disponible:", e.message || e);
+                console.warn("[GraphicsManager] IBL cube no disponible:", e.message || e);
             }
         }
 
@@ -396,6 +557,7 @@
             }
 
             try {
+                // HDR obligatorio para que PBR lineal + ACES Filmic no aplaste sombras ni brillos metálicos
                 const pipe = new BABYLON.DefaultRenderingPipeline("gt7Pipeline", true, this.scene, [this.camera]);
                 pipe.samples = preset.msaaSamples || 1;
                 pipe.fxaaEnabled = !!preset.fxaa;
@@ -440,6 +602,7 @@
             const preset = GRAPHICS_PRESETS[presetId] || GRAPHICS_PRESETS.high;
             this.currentPreset = preset;
 
+            this.unfreezeStaticMaterials();
             this.syncCanvasSize(true);
 
             if (this.scene && preset.fogDensity !== undefined) {
@@ -452,6 +615,7 @@
 
             this.state.set("graphicsPreset", preset.id, true);
             this.bus.emit("graphics:presetApplied", preset);
+            this.freezeStaticMaterialsAfterReady(this.scene);
             return preset;
         }
 
@@ -507,6 +671,7 @@
         }
 
         dispose() {
+            this.unfreezeStaticMaterials();
             if (this.pipeline) { try { this.pipeline.dispose(); } catch (e) {} this.pipeline = null; }
             if (this.shadowGenerator) { try { this.shadowGenerator.dispose(); } catch (e) {} this.shadowGenerator = null; }
             if (this.envProbe) { try { this.envProbe.dispose(); } catch (e) {} this.envProbe = null; }

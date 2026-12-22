@@ -149,7 +149,13 @@
       this._spriteMgrs = [];
     }
 
-    _trackMat(m) { if (m) this._materials.push(m); return m; }
+    _trackMat(m) {
+      if (m) {
+        m.metadata = Object.assign(m.metadata || {}, { gtStaticFreezable: true });
+        this._materials.push(m);
+      }
+      return m;
+    }
     _trackTex(t) { if (t) this._textures.push(t); return t; }
 
     dispose() {
@@ -195,36 +201,15 @@
       this._buildSecondaryForestLayer(trackMgr, scene);
     }
 
-    // Calibra el asfalto para eliminar el brillo blanco rasante al mirar al sol y limpia carteles/pórticos duplicados
+    // Calibra el asfalto para eliminar el brillo blanco rasante y oculta marcas/pórticos legacy del GLB (evita líneas/grilla duplicadas)
     _polishAsphaltAndDedupeLegacy(trackMgr, spec) {
       if (!trackMgr.trackRoot || typeof trackMgr.trackRoot.getChildMeshes !== "function") return;
 
       const startHit = sampleAtDist(trackMgr, 0);
       const startPos = startHit && startHit.s ? startHit.s.pos : null;
 
-      const brakingPts = (Array.isArray(spec.brakingPoints) && spec.brakingPoints.length)
-        ? spec.brakingPoints
-        : [{ s: 820, side: -1 }, { s: 1896, side: 1 }, { s: 3943, side: 1 }, { s: 5023, side: -1 }];
-
-      const brkTargets = [];
-      const dists = [200, 150, 100, 50];
-      for (let b = 0; b < brakingPts.length; b++) {
-        const bp = brakingPts[b];
-        const side = bp.side || -1;
-        for (let d = 0; d < dists.length; d++) {
-          const hit = sampleAtDist(trackMgr, bp.s - dists[d]);
-          if (!hit || !hit.s) continue;
-          const bLat = getBarrierLat(hit.s, side);
-          const latM = side * Math.max((hit.s.halfW || 6.5) + 2.0, bLat - 0.85);
-          brkTargets.push({
-            x: hit.s.pos.x + hit.s.right.x * latM,
-            z: hit.s.pos.z + hit.s.right.z * latM
-          });
-        }
-      }
-
-      const protectedRe = /^(scn|pit|trkPit|gt|veh|mule|monza_asphalt|monza_kerbs|monza_runoff|monza_walls|monza_pitlane|monza_green|trkAsph|trkEmb|trkGround|trkTerrain|trkArmco|trkGuard|trkWall|trkTecPro|trkSurf|trkDot|trkLine|trkKerb)/i;
-      const legacyNameRe = /(gantry_banner|monza_banner|fia_|pirelli|brk.?board|brake.?board|dist.?board|trkBrk|trkBoard|start.?gantry|start.?arch|start.?light|trkStart|sign_200|sign_150|sign_100|sign_50)/i;
+      const protectedRe = /^(scn|pit|trkPit|gt|veh|mule|monza_asphalt|monza_kerbs|monza_runoff|monza_walls|monza_pitlane|monza_green|trkAsph|trkEmb|trkGround|trkTerrain|trkArmco|trkGuard|trkWall|trkTecPro|trkSurf|trkDot|trkLine|trkKerb|trkBoard|trkCone)/i;
+      const legacyNameRe = /(monza_markings|gantry_banner|monza_banner|fia_|pirelli|start.?gantry|start.?arch|start.?light|trkStart|sign_200|sign_150|sign_100|sign_50)/i;
 
       const meshes = trackMgr.trackRoot.getChildMeshes(false);
       const seenAsphMats = new Set();
@@ -244,13 +229,13 @@
 
         if (protectedRe.test(nm)) continue;
 
-        // 2. Desactiva por nombre carteles/pórticos heredados
+        // 2. Desactiva por nombre marcas de pista heredadas (monza_markings: doble meta/grilla/boxes) y pórticos legacy
         if (legacyNameRe.test(nm)) {
           try { m.isVisible = false; m.setEnabled(false); } catch (e) {}
           continue;
         }
 
-        // 3. Deduplicación espacial segura para carteles `200/150/100/50` y arco de meta duplicado
+        // 3. Deduplicación espacial segura para arco de meta viejo superpuesto
         if (!m.getTotalVertices || m.getTotalVertices() <= 0) continue;
         try {
           m.computeWorldMatrix(true);
@@ -258,7 +243,6 @@
           const mn = bb.minimumWorld;
           const mx = bb.maximumWorld;
           const sx = mx.x - mn.x;
-          const sy = mx.y - mn.y;
           const sz = mx.z - mn.z;
           const cx = 0.5 * (mn.x + mx.x);
           const cz = 0.5 * (mn.z + mx.z);
@@ -269,17 +253,6 @@
               m.isVisible = false;
               m.setEnabled(false);
               continue;
-            }
-          }
-
-          // Cartelito de frenada viejo duplicado junto a nuestros 200/150/100/50
-          if (Math.max(sx, sz) < 3.4 && sy < 3.4) {
-            for (let k = 0; k < brkTargets.length; k++) {
-              if (Math.hypot(cx - brkTargets[k].x, cz - brkTargets[k].z) < 8.5) {
-                m.isVisible = false;
-                m.setEnabled(false);
-                break;
-              }
             }
           }
         } catch (e) {}
@@ -469,6 +442,7 @@
       gravelTex.hasAlpha = true;
       gravelTex.update(true);
       upgradeTex(trackMgr, gravelTex, 6);
+      gravelTex.wrapU = BABYLON.Texture.CLAMP_ADDRESSMODE;
 
       const gravelMat = this._trackMat(new BABYLON.PBRMaterial("scnGravelMat", scene));
       gravelMat.albedoTexture = gravelTex;
@@ -516,29 +490,39 @@
       // Mínimo 1.350 m más allá de la curva más alejada del circuito: nunca atraviesa pista ni cámara
       const radius = Math.max(2650, maxTrackR + 1350);
 
+      const spec = trackMgr.currentSpec || {};
+      const theme = (spec.environment && spec.environment.horizonTheme) || "park";
+      const palettes = {
+        park:     { top: "rgba(96, 128, 146, 0.55)",  mid: "rgba(74, 104, 108, 0.78)",  low: "rgba(42, 68, 48, 0.96)",   forest: "rgba(40, 68, 44, 0.92)",  base: "#1d3520", amp: 28 },
+        tropical: { top: "rgba(86, 134, 152, 0.55)",  mid: "rgba(62, 112, 92, 0.80)",   low: "rgba(38, 78, 42, 0.96)",   forest: "rgba(34, 72, 38, 0.92)",  base: "#1a381d", amp: 32 },
+        canyon:   { top: "rgba(154, 138, 124, 0.58)", mid: "rgba(136, 114, 86, 0.82)",  low: "rgba(104, 86, 54, 0.96)",  forest: "rgba(92, 78, 48, 0.92)",  base: "#54462a", amp: 38 },
+        alpine:   { top: "rgba(110, 142, 174, 0.65)", mid: "rgba(74, 106, 134, 0.84)",  low: "rgba(36, 62, 54, 0.96)",   forest: "rgba(28, 54, 42, 0.94)",  base: "#162d22", amp: 44 }
+      };
+      const pal = palettes[theme] || palettes.park;
+
       const dt = this._trackTex(new BABYLON.DynamicTexture("scnHorizon360Tex", { width: 1024, height: 256 }, scene, true));
       const c = dt.getContext();
       c.clearRect(0, 0, 1024, 256);
 
-      // Colinas lejanas suaves con perspectiva atmosférica natural (sin blanco lechoso)
-      const hillGrad = c.createLinearGradient(0, 88, 0, 256);
-      hillGrad.addColorStop(0.0, "rgba(96, 128, 146, 0.55)");
-      hillGrad.addColorStop(0.55, "rgba(74, 104, 108, 0.78)");
-      hillGrad.addColorStop(1.0, "rgba(42, 68, 48, 0.96)");
+      // Colinas/montañas lejanas adaptadas al bioma del circuito
+      const hillGrad = c.createLinearGradient(0, 74, 0, 256);
+      hillGrad.addColorStop(0.0, pal.top);
+      hillGrad.addColorStop(0.55, pal.mid);
+      hillGrad.addColorStop(1.0, pal.low);
       c.fillStyle = hillGrad;
       c.beginPath();
       c.moveTo(0, 256);
       for (let x = 0; x <= 1024; x += 8) {
         const a = (x / 1024) * Math.PI * 2;
-        const h = 104 + Math.sin(a * 3) * 28 + Math.sin(a * 7 + 1.2) * 14 + Math.cos(a * 11) * 6;
+        const h = 104 + Math.sin(a * 3) * pal.amp + Math.sin(a * 7 + 1.2) * (pal.amp * 0.5) + Math.cos(a * 11) * 7;
         c.lineTo(x, h);
       }
       c.lineTo(1024, 256);
       c.closePath();
       c.fill();
 
-      // Cordón de bosque medio
-      c.fillStyle = "rgba(40, 68, 44, 0.92)";
+      // Cordón de bosque / sierra media
+      c.fillStyle = pal.forest;
       c.beginPath();
       c.moveTo(0, 256);
       for (let x = 0; x <= 1024; x += 6) {
@@ -550,8 +534,8 @@
       c.closePath();
       c.fill();
 
-      // Base forestal oscura apoyada bajo el terreno
-      c.fillStyle = "#1d3520";
+      // Base forestal / suelo apoyada bajo el terreno
+      c.fillStyle = pal.base;
       c.beginPath();
       c.moveTo(0, 256);
       for (let x = 0; x <= 1024; x += 4) {
@@ -563,9 +547,14 @@
       c.closePath();
       c.fill();
 
+      // Margen superior 100% transparente + CLAMP en V para evitar franja oscura horizontal en el cielo por mipmap wrap
+      c.clearRect(0, 0, 1024, 6);
+
       dt.hasAlpha = true;
       dt.update(true);
       upgradeTex(trackMgr, dt, 4);
+      dt.wrapU = BABYLON.Texture.WRAP_ADDRESSMODE;
+      dt.wrapV = BABYLON.Texture.CLAMP_ADDRESSMODE;
 
       const mat = this._trackMat(new BABYLON.PBRMaterial("scnHorizon360Mat", scene));
       mat.unlit = true;
@@ -579,7 +568,7 @@
 
       const ring = BABYLON.MeshBuilder.CreateCylinder("scnHorizon360Ring", {
         diameter: radius * 2,
-        height: 210,
+        height: 220,
         tessellation: 56,
         hasRings: false,
         enclose: false,
@@ -587,7 +576,7 @@
         sideOrientation: BABYLON.Mesh.BACKSIDE
       }, scene);
       ring.parent = root;
-      ring.position.set(cx, 76, cz);
+      ring.position.set(cx, 72, cz);
       ring.material = mat;
       ring.isPickable = false;
       ring.receiveShadows = false;
@@ -595,11 +584,12 @@
       ring.freezeWorldMatrix();
     }
 
-    // 2. Pórtico de Largada/Meta `VELOZ GP • ONK` + Semáforo 5 luces + Torre KRONOS + Meta PBR + Grilla
+    // 2. Pórtico de Largada/Meta dinámico + Semáforo 5 luces + Torre KRONOS + Meta PBR + Grilla
     _buildStartFinishComplex(trackMgr, scene, root, mats) {
       const hit = sampleAtDist(trackMgr, 0);
       if (!hit || !hit.s) return;
       const s = hit.s;
+      const spec = trackMgr.currentSpec || {};
       const heading = Math.atan2(s.flatTan.x, s.flatTan.z);
       const pitSide = (trackMgr.pitConfig && trackMgr.pitConfig.side) || 1;
 
@@ -638,16 +628,18 @@
       mainBeam.isPickable = false;
       mainBeam.freezeWorldMatrix();
 
+      const accentHex = spec.accentColor || "#dc2626";
+      const trackBannerTitle = (spec.name || "AUTÓDROMO VELOZ GP").toUpperCase();
       const banTex = this._trackTex(new BABYLON.DynamicTexture("scnStartBannerTex", { width: 1024, height: 192 }, scene, true));
       const bc = banTex.getContext();
       bc.fillStyle = "#081020";
       bc.fillRect(0, 0, 1024, 192);
-      bc.fillStyle = "#dc2626";
+      bc.fillStyle = accentHex;
       bc.fillRect(0, 0, 1024, 18);
       bc.fillStyle = "#facc15";
       bc.fillRect(0, 174, 1024, 18);
       for (const ix of [34, 868]) {
-        bc.fillStyle = "#dc2626";
+        bc.fillStyle = accentHex;
         bc.fillRect(ix, 42, 122, 108);
         bc.fillStyle = "#ffffff";
         bc.font = "900 44px sans-serif";
@@ -656,13 +648,13 @@
         bc.fillText("ONK", ix + 61, 98);
       }
       bc.fillStyle = "#ffffff";
-      bc.font = "900 66px sans-serif";
+      bc.font = "900 48px sans-serif";
       bc.textAlign = "center";
       bc.textBaseline = "middle";
-      bc.fillText("AUTÓDROMO VELOZ GP", 512, 82);
+      bc.fillText(trackBannerTitle, 512, 80, 670);
       bc.fillStyle = "#94a3b8";
-      bc.font = "800 28px sans-serif";
-      bc.fillText("ONOKI GAMES  •  PIRTON TIRES  •  KRONOS TIMING", 512, 140);
+      bc.font = "800 24px sans-serif";
+      bc.fillText("ONOKI GAMES  •  PIRTON TIRES  •  KRONOS TIMING", 512, 138, 670);
       banTex.update(true);
       upgradeTex(trackMgr, banTex, 6);
 
@@ -1053,104 +1045,8 @@
       }
     }
 
-    // 5. Carteles únicos de distancia de frenado (200 / 150 / 100 / 50 m) + paneles chevron en curvas
+    // 5. Paneles chevron en curvas (los carteles 200/150/100/50 m únicos y derribables pertenecen a TrackManager._buildPropsBySector)
     _buildBrakingBoardsAndChevrons(trackMgr, scene, root, spec, mats) {
-      const brakingPts = (Array.isArray(spec.brakingPoints) && spec.brakingPoints.length)
-        ? spec.brakingPoints
-        : [
-            { s: 820,  side: -1 },
-            { s: 1896, side:  1 },
-            { s: 3943, side:  1 },
-            { s: 5023, side: -1 }
-          ];
-
-      const distances = [200, 150, 100, 50];
-      const boardMasters = {};
-
-      for (let d = 0; d < distances.length; d++) {
-        const distLabel = distances[d];
-        const dt = this._trackTex(new BABYLON.DynamicTexture("scnBrakeBoardTex_" + distLabel, { width: 256, height: 192 }, scene, true));
-        const c = dt.getContext();
-        c.fillStyle = "#f1f5f9";
-        c.fillRect(0, 0, 256, 192);
-        c.strokeStyle = "#0f172a";
-        c.lineWidth = 14;
-        c.strokeRect(7, 7, 242, 178);
-        c.fillStyle = "#dc2626";
-        c.fillRect(14, 14, 228, 22);
-        c.fillStyle = "#0b1120";
-        c.font = "900 104px sans-serif";
-        c.textAlign = "center";
-        c.textBaseline = "middle";
-        c.fillText(String(distLabel), 128, 114);
-        dt.update(true);
-        upgradeTex(trackMgr, dt, 4);
-
-        const bm = this._trackMat(new BABYLON.PBRMaterial("scnBrakeBoardMat_" + distLabel, scene));
-        bm.albedoTexture = dt;
-        bm.roughness = 0.56;
-        bm.metallic = 0.04;
-        bm.environmentIntensity = 0.54;
-        bm.backFaceCulling = false;
-
-        const m = BABYLON.MeshBuilder.CreatePlane("scnBrakeBoardMaster_" + distLabel, { width: 1.32, height: 0.98 }, scene);
-        m.parent = root;
-        m.material = bm;
-        m.isPickable = false;
-        m.isVisible = false;
-        boardMasters[distLabel] = m;
-      }
-
-      const postMaster = BABYLON.MeshBuilder.CreateBox("scnBrakePostMaster", { width: 0.08, height: 1.05, depth: 0.08 }, scene);
-      postMaster.parent = root;
-      postMaster.material = mats.steelMat;
-      postMaster.isPickable = false;
-      postMaster.isVisible = false;
-
-      for (let b = 0; b < brakingPts.length; b++) {
-        const bp = brakingPts[b];
-        const side = bp.side || -1;
-
-        for (let d = 0; d < distances.length; d++) {
-          const dm = distances[d];
-          const hit = sampleAtDist(trackMgr, bp.s - dm);
-          if (!hit || !hit.s) continue;
-          const s = hit.s;
-          if (isBlockedByPit(trackMgr, s, side)) continue;
-
-          const bLat = getBarrierLat(s, side);
-          const latM = side * Math.max((s.halfW || 6.5) + 2.2, bLat - 0.85);
-          const gy = getGroundYAtLat(s, latM);
-          const heading = Math.atan2(s.flatTan.x, s.flatTan.z);
-
-          const board = boardMasters[dm].createInstance(`scnBrk_${b}_${dm}`);
-          board.parent = root;
-          board.position.set(
-            s.pos.x + s.right.x * latM,
-            gy + 1.04,
-            s.pos.z + s.right.z * latM
-          );
-          board.rotation.y = heading + side * 0.22;
-          board.isPickable = false;
-          board.computeWorldMatrix(true);
-          board.freezeWorldMatrix();
-          registerInSector(trackMgr, hit.idx, board);
-
-          const post = postMaster.createInstance(`scnBrkPost_${b}_${dm}`);
-          post.parent = root;
-          post.position.set(
-            s.pos.x + s.right.x * latM,
-            gy + 0.52,
-            s.pos.z + s.right.z * latM
-          );
-          post.rotation.y = heading;
-          post.isPickable = false;
-          post.computeWorldMatrix(true);
-          post.freezeWorldMatrix();
-          registerInSector(trackMgr, hit.idx, post);
-        }
-      }
-
       const makeChevronMaster = (name, dirRight) => {
         const dt = this._trackTex(new BABYLON.DynamicTexture(name + "_tex", { width: 256, height: 128 }, scene, true));
         const c = dt.getContext();
@@ -1190,9 +1086,12 @@
 
       const chevR = makeChevronMaster("scnChevR", true);
       const chevL = makeChevronMaster("scnChevL", false);
+      const chevZones = Array.isArray(spec.chevronZones)
+        ? spec.chevronZones
+        : ((!spec.id || spec.id === "monza_gp") ? DEFAULT_CHEVRON_ZONES : []);
 
-      for (let z = 0; z < DEFAULT_CHEVRON_ZONES.length; z++) {
-        const cz = DEFAULT_CHEVRON_ZONES[z];
+      for (let z = 0; z < chevZones.length; z++) {
+        const cz = chevZones[z];
         const master = cz.dir > 0 ? chevR : chevL;
         for (let d = cz.distStart; d <= cz.distEnd; d += 12.0) {
           const hit = sampleAtDist(trackMgr, d);
@@ -1510,65 +1409,165 @@
       }
     }
 
-    // 9. Segunda y tercera línea de bosque denso del parque (1 solo SpriteManager ultra liviano)
+    // 9. Segunda línea de bosque lejano del parque con 4 siluetas distintas (evita árboles repetidos y reduce overdraw)
     _buildSecondaryForestLayer(trackMgr, scene) {
       const tl = trackMgr.totalLength || 5793;
       const rng = createRng(7719);
       const positions = [];
 
-      for (let d = 20; d < tl; d += 22) {
+      for (let d = 26; d < tl; d += 36) {
         const hit = sampleAtDist(trackMgr, d);
         if (!hit || !hit.s) continue;
         const s = hit.s;
+        const secIdx = (typeof trackMgr._sectorIndexForSample === "function")
+          ? trackMgr._sectorIndexForSample(hit.idx)
+          : 0;
 
         for (const side of [-1, 1]) {
           if (isBlockedByPit(trackMgr, s, side)) continue;
-          if (side < 0 && (d < 165 || d > tl - 135)) continue;
+          if (side < 0 && (d < 175 || d > tl - 145)) continue;
 
           const bLat = getBarrierLat(s, side);
-          const depth2 = bLat + 14.0 + rng() * 16.0;
-          const depth3 = bLat + 28.0 + rng() * 26.0;
           const gy = getGroundYAtLat(s, side * (s.halfW || 6.5));
+          // Solo una línea trasera más profunda (26–54 m) para profundidad natural sin tapar ni clonar los árboles cercanos
+          if (rng() > 0.62) continue;
+          const dep = bLat + 26.0 + rng() * 28.0;
+          const lat = side * dep;
+          const jitterT = (rng() - 0.5) * 18.0;
+          const tx = s.pos.x + s.right.x * lat + s.flatTan.x * jitterT;
+          const tz = s.pos.z + s.right.z * lat + s.flatTan.z * jitterT;
 
-          for (const dep of [depth2, depth3]) {
-            if (rng() > 0.72) continue;
-            const lat = side * dep;
-            const jitterT = (rng() - 0.5) * 14.0;
-            const h = 12.5 + rng() * 9.5;
-            positions.push({
-              x: s.pos.x + s.right.x * lat + s.flatTan.x * jitterT,
-              y: gy + h * 0.44,
-              z: s.pos.z + s.right.z * lat + s.flatTan.z * jitterT,
-              w: h * (0.80 + rng() * 0.28),
-              h,
-              tint: 0.72 + rng() * 0.24
-            });
+          // Verifica que el árbol no caiga sobre otro tramo/curva del circuito
+          const sm = trackMgr.samples;
+          let tooClose = false;
+          for (let j = 0; j < sm.length; j += 6) {
+            const sp = sm[j].pos;
+            const dx = tx - sp.x, dz = tz - sp.z;
+            if (dx * dx + dz * dz < 576) { tooClose = true; break; }
           }
+          if (tooClose) continue;
+
+          const h = 13.5 + rng() * 10.0;
+          positions.push({
+            x: tx,
+            y: gy + h * 0.43,
+            z: tz,
+            w: h * (0.86 + rng() * 0.34),
+            h,
+            cell: Math.floor(rng() * 4),
+            tint: 0.78 + rng() * 0.22,
+            sectorIdx: secIdx
+          });
         }
       }
 
-      if (!positions.length) return;
+      if (!positions.length || !this._root || this._root.isDisposed()) return;
 
-      try {
-        const mgr = new BABYLON.SpriteManager(
-          "scnForestCanopyMgr",
-          "./assets/textures/tree_monza.png",
-          positions.length,
-          { width: 512, height: 512 },
-          scene
-        );
-        mgr.fogEnabled = true;
-        this._spriteMgrs.push(mgr);
+      const img = new Image();
+      img.decoding = "async";
+      img.onload = () => {
+        if (!this._root || this._root.isDisposed()) return;
+        try {
+          // Atlas fotográfico de 4 siluetas distintas generado directo desde tree_monza.webp (1024x256 -> 4 celdas de 256x256, 0 KB extra)
+          const cell = 256;
+          const atlasCvs = document.createElement("canvas");
+          atlasCvs.width = cell * 4;
+          atlasCvs.height = cell;
+          const g = atlasCvs.getContext("2d");
+          g.clearRect(0, 0, atlasCvs.width, atlasCvs.height);
 
-        for (let i = 0; i < positions.length; i++) {
-          const p = positions[i];
-          const sp = new BABYLON.Sprite("scnForestTree_" + i, mgr);
-          sp.position.set(p.x, p.y, p.z);
-          sp.width = p.w;
-          sp.height = p.h;
-          sp.color = new BABYLON.Color4(p.tint * 0.90, p.tint, p.tint * 0.86, 1.0);
+          const scratch = document.createElement("canvas");
+          scratch.width = cell;
+          scratch.height = cell;
+          const sg = scratch.getContext("2d");
+
+          const renderCell = (cellIdx, drawFn, tintRgba) => {
+            sg.globalCompositeOperation = "source-over";
+            sg.clearRect(0, 0, cell, cell);
+            sg.imageSmoothingEnabled = true;
+            sg.imageSmoothingQuality = "high";
+            drawFn(sg);
+            if (tintRgba) {
+              sg.globalCompositeOperation = "source-atop";
+              sg.fillStyle = tintRgba;
+              sg.fillRect(0, 0, cell, cell);
+              sg.globalCompositeOperation = "source-over";
+            }
+            g.drawImage(scratch, cellIdx * cell, 0);
+          };
+
+          const drawTree = (ctx, cx, bottomY, w, h, flipX) => {
+            ctx.save();
+            ctx.translate(cx, bottomY);
+            if (flipX) ctx.scale(-1, 1);
+            ctx.drawImage(img, -w * 0.5, -h, w, h);
+            ctx.restore();
+          };
+
+          // Celda 0: Roble amplio clásico de Monza con leve baño cálido
+          renderCell(0, (c) => {
+            drawTree(c, 128, 252, 232, 236, false);
+          }, "rgba(38, 52, 22, 0.14)");
+
+          // Celda 1: Ejemplar más alto y esbelto espejado, tono bosque profundo
+          renderCell(1, (c) => {
+            drawTree(c, 128, 252, 168, 246, true);
+          }, "rgba(18, 40, 24, 0.24)");
+
+          // Celda 2: Macizo doble asimétrico (rompe por completo la silueta individual)
+          renderCell(2, (c) => {
+            drawTree(c, 92, 252, 172, 224, true);
+            drawTree(c, 162, 252, 164, 198, false);
+          }, "rgba(24, 42, 20, 0.20)");
+
+          // Celda 3: Arboleda ancha de parque lejano con profundidad atmosférica
+          renderCell(3, (c) => {
+            drawTree(c, 154, 252, 186, 212, false);
+            drawTree(c, 84, 252, 162, 184, true);
+          }, "rgba(28, 48, 36, 0.26)");
+
+          const dataUrl = atlasCvs.toDataURL("image/webp", 0.88);
+          const atlasSrc = (dataUrl && dataUrl.indexOf("data:image/webp") === 0)
+            ? dataUrl
+            : atlasCvs.toDataURL("image/png");
+
+          const mgr = new BABYLON.SpriteManager(
+            "scnForestCanopyMgr",
+            atlasSrc,
+            positions.length,
+            { width: cell, height: cell },
+            scene
+          );
+          mgr.isPickable = false;
+          mgr.fogEnabled = true;
+          if (mgr.texture) mgr.texture.anisotropicFilteringLevel = 2;
+          this._spriteMgrs.push(mgr);
+
+          const sectors = trackMgr._sectors || [];
+          for (let i = 0; i < positions.length; i++) {
+            const p = positions[i];
+            const sp = new BABYLON.Sprite("scnForestTree_" + i, mgr);
+            sp.cellIndex = p.cell;
+            sp.position.set(p.x, p.y, p.z);
+            sp.width = p.w * (p.cell >= 2 ? 1.22 : 1.0);
+            sp.height = p.h;
+            sp.invertU = (i % 2 === 1);
+            sp.color = new BABYLON.Color4(p.tint * 0.94, p.tint * 0.98, p.tint * 0.92, 1.0);
+            const sec = sectors[p.sectorIdx];
+            if (sec && Array.isArray(sec.sprites)) {
+              sp.isVisible = !!sec.visible;
+              sec.sprites.push(sp);
+            }
+          }
+        } catch (e) {}
+      };
+      img.onerror = () => {
+        if (!img.dataset.fbTried) {
+          img.dataset.fbTried = "1";
+          img.src = "./assets/textures/tree_monza.png";
         }
-      } catch (e) {}
+      };
+      img.src = "./assets/textures/tree_monza.webp";
     }
   }
 

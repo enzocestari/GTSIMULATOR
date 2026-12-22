@@ -32,8 +32,12 @@
 
             onProgress(18, "Inicializando motor gráfico Babylon.js...");
             await this._createBabylonEngine();
+            this.engine.enableOfflineSupport = false;
 
             this.scene = new BABYLON.Scene(this.engine);
+            this.scene.skipPointerMovePicking = true;
+            this.scene.autoClear = true;
+            this.scene.autoClearDepthAndStencil = true;
             this.camera = new BABYLON.FreeCamera("gtMainCamera", new BABYLON.Vector3(0, 2.5, -6), this.scene);
             this.camera.minZ = 0.20;
             this.camera.maxZ = 4500;
