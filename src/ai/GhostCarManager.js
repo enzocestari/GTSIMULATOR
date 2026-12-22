@@ -1,6 +1,7 @@
-// src/ai/GhostCarManager.js — Sombra Holográfica de Mejor Vuelta (Ghost Car — v1.0)
+// src/ai/GhostCarManager.js — Sombra Holográfica 1:1 de Mejor Vuelta (Ghost Car — v2.0)
 // - Graba telemetría compacta (12.5 Hz) durante vueltas válidas y persiste la mejor vuelta por (circuito, vehículo) en localStorage
-// - Reproduce un holograma cian translúcido suave (interpolación lineal + shortest-angle) que se atenúa al acercarte para no tapar vista cabina
+// - Carga el MISMO modelo 3D GLB del auto que elegiste (Ferrari F40 / Aston Vantage GTE) vía cola segura `GT.enqueueGlbLoad` con material holográfico cian
+// - Protegido con secuencia `_loadSeq` y limpieza estricta al cambiar de auto (nunca muestra el modelo del auto anterior)
 // - 100% desactivable ON/OFF en tiempo real desde Pausa / Selector / Menú HUD (0 costo cuando está OFF)
 (function (GT) {
     "use strict";
@@ -29,6 +30,9 @@
             this.vehicleSpec = null;
 
             this._root = null;
+            this._loadedVehicleId = null;
+            this._isGlbMesh = false;
+            this._loadSeq = 0;
             this._bodyMat = null;
             this._accentMat = null;
             this._wheelMat = null;
@@ -41,6 +45,11 @@
             this._bestFrames = [];
             this._bestLapSec = 0;
             this._playIdx = 0;
+
+            this._qYaw = new BABYLON.Quaternion();
+            this._qPitch = new BABYLON.Quaternion();
+            this._qRoll = new BABYLON.Quaternion();
+            this._qTmp = new BABYLON.Quaternion();
         }
 
         init(ctx) {
@@ -81,14 +90,17 @@
 
         setContext(trackId, vehicleSpec) {
             const vid = (vehicleSpec && vehicleSpec.id) || "ferrari_f40";
-            const changed = (this.trackId !== trackId) || (this.vehicleId !== vid);
+            const trackChanged = this.trackId !== trackId;
+            const vehChanged = (this.vehicleId !== vid) || (this._loadedVehicleId !== vid);
             this.trackId = trackId;
             this.vehicleId = vid;
             this.vehicleSpec = vehicleSpec || null;
 
-            if (changed || !this._root || this._root.isDisposed()) {
-                this._buildGhostMesh();
+            if (trackChanged || vehChanged) {
                 this._loadFromStorage();
+            }
+            if (vehChanged || !this._root || this._root.isDisposed()) {
+                this._buildGhostMeshAsync();
             }
             this.resetLap();
         }
@@ -111,6 +123,10 @@
                     this._bestLapSec = Number(lapTimeSec.toFixed(3));
                     this._bestFrames = this._recFrames.slice();
                     this._saveToStorage();
+                    // Si aún no teníamos el GLB holográfico cargado porque no había mejor vuelta previa, lo construimos ahora
+                    if (!this._root || this._root.isDisposed() || this._loadedVehicleId !== this.vehicleId) {
+                        this._buildGhostMeshAsync();
+                    }
                 }
             }
             this._recFrames = [];
@@ -165,6 +181,7 @@
         }
 
         _disposeMesh() {
+            this._loadSeq++;
             if (this._root) {
                 try { this._root.dispose(false, true); } catch (e) {}
                 this._root = null;
@@ -172,24 +189,14 @@
             if (this._bodyMat) { try { this._bodyMat.dispose(); } catch (e) {} this._bodyMat = null; }
             if (this._accentMat) { try { this._accentMat.dispose(); } catch (e) {} this._accentMat = null; }
             if (this._wheelMat) { try { this._wheelMat.dispose(); } catch (e) {} this._wheelMat = null; }
+            this._loadedVehicleId = null;
+            this._isGlbMesh = false;
             this._visible = false;
         }
 
-        _buildGhostMesh() {
-            this._disposeMesh();
-            const scene = this.ctx && this.ctx.scene;
-            if (!scene) return;
-
-            const ch = (this.vehicleSpec && this.vehicleSpec.chassis) || {};
-            const L = ch.lengthM || 4.46;
-            const W = ch.widthM || 1.97;
-            const H = ch.heightM || 1.16;
-
-            const root = new BABYLON.TransformNode("gtGhostCarRoot", scene);
-            root.rotationQuaternion = BABYLON.Quaternion.Identity();
-
-            // Material holográfico cian translúcido (unlit = 0 costo de iluminación/sombras WebGPU)
-            const bodyMat = new BABYLON.PBRMaterial("gtGhostBodyMat", scene);
+        _createHoloMaterials(scene) {
+            const seq = this._loadSeq;
+            const bodyMat = new BABYLON.PBRMaterial("gtGhostBodyMat_" + seq, scene);
             bodyMat.unlit = true;
             bodyMat.albedoColor = new BABYLON.Color3(0.14, 0.88, 1.0);
             bodyMat.alpha = 0.34;
@@ -198,19 +205,126 @@
             bodyMat.needDepthPrePass = false;
             bodyMat.metadata = { gtDynamicMat: true };
 
-            const accentMat = new BABYLON.PBRMaterial("gtGhostAccentMat", scene);
+            const accentMat = new BABYLON.PBRMaterial("gtGhostAccentMat_" + seq, scene);
             accentMat.unlit = true;
             accentMat.albedoColor = new BABYLON.Color3(0.60, 0.96, 1.0);
-            accentMat.alpha = 0.72;
+            accentMat.alpha = 0.62;
             accentMat.transparencyMode = BABYLON.PBRMaterial.PBRMATERIAL_ALPHABLEND;
+            accentMat.backFaceCulling = true;
             accentMat.metadata = { gtDynamicMat: true };
 
-            const wheelMat = new BABYLON.PBRMaterial("gtGhostWheelMat", scene);
+            const wheelMat = new BABYLON.PBRMaterial("gtGhostWheelMat_" + seq, scene);
             wheelMat.unlit = true;
-            wheelMat.albedoColor = new BABYLON.Color3(0.05, 0.42, 0.62);
-            wheelMat.alpha = 0.46;
+            wheelMat.albedoColor = new BABYLON.Color3(0.06, 0.44, 0.66);
+            wheelMat.alpha = 0.44;
             wheelMat.transparencyMode = BABYLON.PBRMaterial.PBRMATERIAL_ALPHABLEND;
+            wheelMat.backFaceCulling = true;
             wheelMat.metadata = { gtDynamicMat: true };
+
+            return { bodyMat, accentMat, wheelMat };
+        }
+
+        async _buildGhostMeshAsync() {
+            this._disposeMesh();
+            const scene = this.ctx && this.ctx.scene;
+            const spec = this.vehicleSpec;
+            if (!scene || !spec) return;
+
+            // Solo cargamos el GLB holográfico si ya existe una vuelta guardada para este (circuito, vehículo) -> 0 RAM extra si aún no hay fantasma
+            if (!this.hasGhost()) return;
+
+            const mySeq = ++this._loadSeq;
+            const vid = spec.id || "ferrari_f40";
+            const root = new BABYLON.TransformNode("gtGhostCarRoot_" + mySeq, scene);
+            root.rotationQuaternion = BABYLON.Quaternion.Identity();
+            const mats = this._createHoloMaterials(scene);
+
+            this._root = root;
+            this._bodyMat = mats.bodyMat;
+            this._accentMat = mats.accentMat;
+            this._wheelMat = mats.wheelMat;
+            this._loadedVehicleId = vid;
+            this._setMeshVisible(false);
+
+            let loaded = false;
+            const asset = spec.modelAsset;
+            const runGlb = GT.enqueueGlbLoad || ((fn) => fn());
+            if (asset && asset.file && BABYLON.SceneLoader) {
+                const folders = [];
+                if (asset.folder) folders.push(asset.folder);
+                folders.push("./assets/vehicles/", "./assets/models/");
+                const tried = new Set();
+
+                for (let f = 0; f < folders.length && !loaded; f++) {
+                    const folder = folders[f];
+                    if (tried.has(folder)) continue;
+                    tried.add(folder);
+                    try {
+                        const res = await runGlb(() => BABYLON.SceneLoader.ImportMeshAsync("", folder, asset.file, scene));
+                        if (mySeq !== this._loadSeq || !this._root || this._root.isDisposed()) {
+                            if (res && res.meshes && res.meshes[0]) {
+                                try { res.meshes[0].dispose(false, true); } catch (e) {}
+                            }
+                            return;
+                        }
+                        if (res && Array.isArray(res.meshes) && res.meshes.length > 0) {
+                            if (res.animationGroups) res.animationGroups.forEach((ag) => ag.stop());
+                            const gltfRoot = res.meshes[0];
+                            gltfRoot.parent = root;
+
+                            // Aplica postura GT7 1:1 y reemplaza materiales por holograma cian uniforme (0 sombras, liviano)
+                            const STD = GT.GLB_STANDARD;
+                            const allNodes = [];
+                            if (res.transformNodes) allNodes.push(...res.transformNodes);
+                            if (res.meshes) allNodes.push(...res.meshes);
+                            const find = (name) => allNodes.find((n) => n.name === name) || null;
+                            if (STD && STD.nodes) {
+                                const bodySusp = find(STD.nodes.bodySuspension);
+                                if (bodySusp) bodySusp.position.y += 0.042;
+                                for (let i = 0; i < 4; i++) {
+                                    const hub = find(STD.nodes.wheelHubs[i]);
+                                    const wheel = find(STD.nodes.wheels[i]);
+                                    const rotor = find(STD.nodes.rotors[i]);
+                                    if (hub) {
+                                        if (i < 2) { hub.position.x *= 0.972; hub.position.y -= 0.018; }
+                                        else       { hub.position.y -= 0.015; }
+                                    }
+                                    if (wheel) wheel.scaling.set(0.91, 0.91, 0.91);
+                                    if (rotor) rotor.scaling.set(0.91, 0.91, 0.91);
+                                }
+                            }
+
+                            res.meshes.forEach((m) => {
+                                if (!m.getTotalVertices || m.getTotalVertices() === 0) return;
+                                const mn = (m.name || "").toLowerCase();
+                                const isWheel = /wheel|tire|rim|rotor|hub/.test(mn);
+                                const isGlass = /glass|window|lamp|light|tail/.test(mn);
+                                m.material = isWheel ? mats.wheelMat : (isGlass ? mats.accentMat : mats.bodyMat);
+                                m.isPickable = false;
+                                m.receiveShadows = false;
+                                m.alphaIndex = 138;
+                                m.isVisible = this._visible;
+                            });
+                            this._isGlbMesh = true;
+                            loaded = true;
+                        }
+                    } catch (e) {}
+                }
+            }
+
+            if (mySeq !== this._loadSeq || !this._root || this._root.isDisposed()) return;
+            if (!loaded) {
+                this._buildFallbackSilhouette(scene, root, spec, mats);
+                this._isGlbMesh = false;
+            }
+            this._setMeshVisible(this._visible);
+        }
+
+        _buildFallbackSilhouette(scene, root, spec, mats) {
+            const ch = (spec && spec.chassis) || {};
+            const L = ch.lengthM || 4.46;
+            const W = ch.widthM || 1.97;
+            const H = ch.heightM || 1.16;
 
             const mkPart = (name, mesh, mat, x, y, z, rx = 0) => {
                 mesh.parent = root;
@@ -220,47 +334,32 @@
                 mesh.isPickable = false;
                 mesh.receiveShadows = false;
                 mesh.alphaIndex = 138;
+                mesh.isVisible = this._visible;
                 return mesh;
             };
 
-            // Carrocería baja GT
-            mkPart("ghBody", BABYLON.MeshBuilder.CreateBox("ghBody", { width: W * 0.94, height: H * 0.44, depth: L * 0.96 }, scene), bodyMat, 0, H * 0.34, 0);
-            // Morrera aerodinámica inclinada
-            mkPart("ghNose", BABYLON.MeshBuilder.CreateBox("ghNose", { width: W * 0.88, height: H * 0.24, depth: L * 0.34 }, scene), bodyMat, 0, H * 0.34, L * 0.31, 0.16);
-            // Cabina / cúpula
-            mkPart("ghCabin", BABYLON.MeshBuilder.CreateBox("ghCabin", { width: W * 0.66, height: H * 0.34, depth: L * 0.42 }, scene), accentMat, 0, H * 0.68, -L * 0.04);
-            // Alerón trasero GT + pilares
-            mkPart("ghWing", BABYLON.MeshBuilder.CreateBox("ghWing", { width: W * 0.94, height: 0.07, depth: 0.34 }, scene), accentMat, 0, H * 0.86, -L * 0.44);
-            mkPart("ghWingL", BABYLON.MeshBuilder.CreateBox("ghWingL", { width: 0.06, height: H * 0.34, depth: 0.24 }, scene), bodyMat, -W * 0.36, H * 0.68, -L * 0.43);
-            mkPart("ghWingR", BABYLON.MeshBuilder.CreateBox("ghWingR", { width: 0.06, height: H * 0.34, depth: 0.24 }, scene), bodyMat,  W * 0.36, H * 0.68, -L * 0.43);
-            // Barra LED trasera luminosa para referencia rápida de frenada
-            mkPart("ghTail", BABYLON.MeshBuilder.CreateBox("ghTail", { width: W * 0.80, height: 0.11, depth: 0.06 }, scene), accentMat, 0, H * 0.48, -L * 0.485);
+            mkPart("ghBody", BABYLON.MeshBuilder.CreateBox("ghBody", { width: W * 0.94, height: H * 0.44, depth: L * 0.96 }, scene), mats.bodyMat, 0, H * 0.34, 0);
+            mkPart("ghNose", BABYLON.MeshBuilder.CreateBox("ghNose", { width: W * 0.88, height: H * 0.24, depth: L * 0.34 }, scene), mats.bodyMat, 0, H * 0.34, L * 0.31, 0.16);
+            mkPart("ghCabin", BABYLON.MeshBuilder.CreateBox("ghCabin", { width: W * 0.66, height: H * 0.34, depth: L * 0.42 }, scene), mats.accentMat, 0, H * 0.68, -L * 0.04);
+            mkPart("ghTail", BABYLON.MeshBuilder.CreateBox("ghTail", { width: W * 0.80, height: 0.11, depth: 0.06 }, scene), mats.accentMat, 0, H * 0.48, -L * 0.485);
 
-            // 4 ruedas holográficas
             const wb = L * 0.30;
             const tr = W * 0.46;
             const wPos = [[-tr, 0.33, wb], [tr, 0.33, wb], [-tr, 0.33, -wb], [tr, 0.33, -wb]];
             for (let i = 0; i < 4; i++) {
                 const w = BABYLON.MeshBuilder.CreateCylinder("ghW_" + i, { diameter: 0.66, height: 0.28, tessellation: 12 }, scene);
                 w.rotation.z = Math.PI * 0.5;
-                mkPart("ghW_" + i, w, wheelMat, wPos[i][0], wPos[i][1], wPos[i][2]);
+                mkPart("ghW_" + i, w, mats.wheelMat, wPos[i][0], wPos[i][1], wPos[i][2]);
             }
-
-            this._root = root;
-            this._bodyMat = bodyMat;
-            this._accentMat = accentMat;
-            this._wheelMat = wheelMat;
-            this._setMeshVisible(false);
         }
 
         _setMeshVisible(vis) {
+            this._visible = !!vis;
             if (!this._root || this._root.isDisposed()) return;
-            if (this._visible === vis) return;
-            this._visible = vis;
-            this._root.setEnabled(vis);
+            this._root.setEnabled(this._visible);
             const children = this._root.getChildMeshes(false);
             for (let i = 0; i < children.length; i++) {
-                children[i].isVisible = vis;
+                children[i].isVisible = this._visible;
             }
         }
 
@@ -302,7 +401,7 @@
                 }
             }
 
-            // 2. Reproducción holográfica si está activada y existe mejor vuelta guardada
+            // 2. Reproducción holográfica si está activada y existe mejor vuelta guardada para ESTE circuito + ESTE auto
             if (!this.enabled || !this.hasGhost() || !this._root || this._root.isDisposed()) {
                 this._setMeshVisible(false);
                 return;
@@ -312,7 +411,6 @@
             const n = frames.length;
             const maxT = frames[n - 1].t || this._bestLapSec;
             if (lapTime > maxT + 0.5) {
-                // La sombra ya cruzó la meta antes que vos en esta vuelta
                 this._setMeshVisible(false);
                 return;
             }
@@ -337,14 +435,20 @@
             const gpitch = f0.pitch + (f1.pitch - f0.pitch) * alpha;
             const groll = f0.roll + (f1.roll - f0.roll) * alpha;
 
-            this._root.position.set(gx, gy - 0.34, gz);
-            BABYLON.Quaternion.RotationYawPitchRollToRef(gyaw, gpitch, groll, this._root.rotationQuaternion);
+            // GLB GT7 tiene base de ruedas en y=0 (veh.y tiene +0.67 de offset de chasis)
+            const yOff = this._isGlbMesh ? 0.67 : 0.34;
+            this._root.position.set(gx, gy - yOff, gz);
+            BABYLON.Quaternion.RotationAxisToRef(BABYLON.Axis.Y, gyaw, this._qYaw);
+            BABYLON.Quaternion.RotationAxisToRef(BABYLON.Axis.X, gpitch, this._qPitch);
+            BABYLON.Quaternion.RotationAxisToRef(BABYLON.Axis.Z, groll, this._qRoll);
+            this._qYaw.multiplyToRef(this._qPitch, this._qTmp);
+            this._qTmp.multiplyToRef(this._qRoll, this._root.rotationQuaternion);
 
             // Atenúa suavemente cuando el jugador está muy cerca para no estorbar en vista Cabina/Capot
             const distSq = (gx - veh.x) * (gx - veh.x) + (gz - veh.z) * (gz - veh.z);
             const proxFade = clamp((Math.sqrt(distSq) - 2.6) / 3.2, 0.14, 1.0);
             if (this._bodyMat) this._bodyMat.alpha = 0.34 * proxFade;
-            if (this._accentMat) this._accentMat.alpha = 0.72 * proxFade;
+            if (this._accentMat) this._accentMat.alpha = 0.62 * proxFade;
             if (this._wheelMat) this._wheelMat.alpha = 0.44 * proxFade;
 
             this._setMeshVisible(true);

@@ -1809,7 +1809,7 @@
                 if (typeof sim.state.patchHud === "function") {
                     sim.state.patchHud(partial);
                 } else {
-                    const prev = sim.state.get("hud") || { wheelsPhysics: false, speedGear: true, pitStatus: true, minimap: true };
+                    const prev = sim.state.get("hud") || { wheelsPhysics: true, speedGear: true, pitStatus: true, minimap: true };
                     sim.state.set("hud", { ...prev, ...partial }, true);
                 }
             }
@@ -1821,8 +1821,8 @@
             }
 
             function syncHudVisibility() {
-                const h = sim.state.get("hud") || { wheelsPhysics: false, speedGear: true, pitStatus: true, minimap: true };
-                const wOn = !!h.wheelsPhysics;
+                const h = sim.state.get("hud") || { wheelsPhysics: true, speedGear: true, pitStatus: true, minimap: true };
+                const wOn = h.wheelsPhysics !== false;
                 const sOn = h.speedGear !== false;
                 const pOn = h.pitStatus !== false;
                 const mOn = h.minimap !== false;
@@ -1867,7 +1867,7 @@
                 });
             }
 
-            if (btnTogWheels)   btnTogWheels.addEventListener("click",   () => { audio.playUiClick(); patchHudSafe({ wheelsPhysics: !((sim.state.get("hud") || {}).wheelsPhysics) }); syncHudVisibility(); });
+            if (btnTogWheels)   btnTogWheels.addEventListener("click",   () => { audio.playUiClick(); patchHudSafe({ wheelsPhysics: (sim.state.get("hud") || {}).wheelsPhysics === false }); syncHudVisibility(); });
             if (btnTogSpeed)    btnTogSpeed.addEventListener("click",    () => { audio.playUiClick(); patchHudSafe({ speedGear: (sim.state.get("hud") || {}).speedGear === false }); syncHudVisibility(); });
             if (btnTogPitHud)   btnTogPitHud.addEventListener("click",   () => { audio.playUiClick(); patchHudSafe({ pitStatus: (sim.state.get("hud") || {}).pitStatus === false }); syncHudVisibility(); });
             if (btnTogMap)      btnTogMap.addEventListener("click",      () => { audio.playUiClick(); patchHudSafe({ minimap: (sim.state.get("hud") || {}).minimap === false }); syncHudVisibility(); });

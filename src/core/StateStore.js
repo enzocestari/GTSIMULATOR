@@ -31,9 +31,10 @@
             vibration: true
         },
         hud: {
-            wheelsPhysics: false,
+            wheelsPhysics: true,
             speedGear: true,
-            minimap: true
+            minimap: true,
+            hudLayoutVer: 2
         },
         assists: {
             abs: true,
@@ -85,6 +86,13 @@
                     ? parsed.bestLaps
                     : {};
 
+                const mergedHud = { ...base.hud, ...(parsed.hud || {}) };
+                if (!parsed.hud || parsed.hud.hudLayoutVer !== 2) {
+                    // Migración única: el nuevo HUD superior central muestra la telemetría de 4 ruedas encendida por defecto
+                    mergedHud.wheelsPhysics = true;
+                    mergedHud.hudLayoutVer = 2;
+                }
+
                 return {
                     ...base,
                     selectedVehicleId: safeVid,
@@ -101,7 +109,7 @@
                     bestLaps: safeBestLaps,
                     mode: "BOOT",
                     settings: mergedSettings,
-                    hud: { ...base.hud, ...(parsed.hud || {}) },
+                    hud: mergedHud,
                     assists: { ...base.assists, ...(parsed.assists || {}) }
                 };
             } catch (e) {

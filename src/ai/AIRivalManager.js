@@ -246,6 +246,9 @@
 
         init(ctx) {
             this.ctx = ctx;
+            if (ctx) {
+                ctx.aiRival = this;
+            }
             if (ctx && ctx.state) {
                 this.level = ctx.state.get("aiRivalLevel") || "off";
             }
@@ -270,9 +273,9 @@
 
         async setContext(trackManager, vehicleSpec, levelOverride) {
             this.trackManager = trackManager;
-            const prevVid = this.vehicleSpec ? this.vehicleSpec.id : null;
             this.vehicleSpec = vehicleSpec || this.vehicleSpec;
             this._phys = this._extractPhysicsParams(this.vehicleSpec);
+            const curVid = this.vehicleSpec ? this.vehicleSpec.id : null;
             if (levelOverride !== undefined) {
                 this.level = LEVEL_PRESETS[levelOverride] ? levelOverride : "off";
             } else if (this.ctx && this.ctx.state) {
@@ -280,11 +283,15 @@
             }
 
             if (!this.isActive()) {
-                this._setVisible(false);
+                if (this._loadedVehicleId && curVid && this._loadedVehicleId !== curVid) {
+                    this._disposeVisuals();
+                } else {
+                    this._setVisible(false);
+                }
                 return;
             }
 
-            const needReload = !this._root || this._root.isDisposed() || !this._loadedRoot || prevVid !== (this.vehicleSpec && this.vehicleSpec.id);
+            const needReload = !this._root || this._root.isDisposed() || !this._loadedRoot || this._loadedVehicleId !== curVid;
             if (needReload) {
                 await this._ensureVisualLoaded();
             } else {
@@ -1302,24 +1309,150 @@
             if (this.speedMs < 0.4) this._latVel = 0;
             this.lat = clamp(this.lat + this._latVel * d, -maxLat, maxLat);
 
-            // 5. Sincronizar malla 3D (suspensión, cubos, ruedas, discos, humo) y contacto suave rueda-a-rueda
+            // 5. Sincronizar malla 3D (suspensión, cubos, ruedas, discos, humo) y física real de contacto coche-a-coche
             this._syncPoseFromTrack(d, false);
+            this._resolveCarToCarCollision(veh, d);
+        }
+
+        // Colisión rígida 2D coche-a-coche (OBB exacto según chasis real: chapa-con-chapa y paragolpes con intercambio de impulso!)
+        _resolveCarToCarCollision(veh, dt) {
+            if (!veh || !this.trackManager) return;
+            const ch = (this.vehicleSpec && this.vehicleSpec.chassis) || {};
+            const halfW = (ch.widthM || 1.98) * 0.5;
+            const halfL = (ch.lengthM || 4.44) * 0.5;
 
             const dx = veh.x - this.x;
             const dz = veh.z - this.z;
-            const dist2 = dx * dx + dz * dz;
-            if (dist2 < 6.76 && dist2 > 0.01) { // radio combinado ~2.6 m
-                const distNow = Math.sqrt(dist2);
-                const push = (2.6 - distNow) * 0.45;
-                const nx = dx / distNow;
-                const nz = dz / distNow;
-                veh.x += nx * push;
-                veh.z += nz * push;
-                if (this._contactCooldown <= 0 && ctx.bus) {
-                    this._contactCooldown = 0.55;
-                    ctx.bus.emit("vehicle:wallImpact", { intensity: 0.22, isTecPro: true, side: 0 });
+            // Descarte rápido por radio máximo (~5.2 m)
+            if (dx * dx + dz * dz > 27.5) return;
+
+            const aiSin = Math.sin(this.heading);
+            const aiCos = Math.cos(this.heading);
+            // Coordenadas del jugador en el marco local del Rival IA (localR = derecha +X, localF = frente +Z)
+            const localR = dx * aiCos - dz * aiSin;
+            const localF = dx * aiSin + dz * aiCos;
+
+            const minSepX = halfW * 2.02; // ~2.00 m ancho combinado
+            const minSepZ = halfL * 1.96; // ~4.35 m largo combinado
+            const penX = minSepX - Math.abs(localR);
+            const penZ = minSepZ - Math.abs(localF);
+            if (penX <= 0 || penZ <= 0) return;
+
+            const isSideHit = penX < penZ;
+            let nx, nz, pen;
+            const signR = localR >= 0 ? 1 : -1;
+            const signF = localF >= 0 ? 1 : -1;
+
+            if (isSideHit) {
+                // Normal apunta del Rival IA -> Jugador en eje lateral del Rival
+                nx = aiCos * signR;
+                nz = -aiSin * signR;
+                pen = penX;
+            } else {
+                // Normal apunta del Rival IA -> Jugador en eje longitudinal (paragolpes delantero/trasero)
+                nx = aiSin * signF;
+                nz = aiCos * signF;
+                pen = penZ;
+            }
+
+            // 1. Separación posicional sólida (ningún auto atraviesa al otro!)
+            const playerSep = pen * 0.56 + 0.015;
+            const aiSep = pen * 0.44;
+            veh.x += nx * playerSep;
+            veh.z += nz * playerSep;
+
+            const tl = this.trackManager.totalLength || 5793;
+            const curS = this._sampleTrackAt(this.dist);
+            const maxLatSafe = Math.max(2.0, ((curS.s0.halfW || 6.2) + 2.2));
+            if (isSideHit) {
+                this.lat = clamp(this.lat - signR * aiSep, -maxLatSafe, maxLatSafe);
+            } else {
+                this.dist = ((this.dist - signF * aiSep) % tl + tl) % tl;
+            }
+
+            // 2. Intercambio físico real de cantidad de movimiento (masas iguales, restitución e = 0.28)
+            const pSin = Math.sin(veh.heading || 0);
+            const pCos = Math.cos(veh.heading || 0);
+            const pvx = (veh.vLong || 0) * pSin + (veh.vLat || 0) * pCos;
+            const pvz = (veh.vLong || 0) * pCos - (veh.vLat || 0) * pSin;
+
+            const avx = this.speedMs * aiSin + this._latVel * aiCos;
+            const avz = this.speedMs * aiCos - this._latVel * aiSin;
+
+            const rvx = pvx - avx;
+            const rvz = pvz - avz;
+            const vRelN = rvx * nx + rvz * nz;
+
+            // Velocidad tangencial para roce de carrocería (chapa con chapa)
+            const tx = -nz, tz = nx;
+            const vRelT = Math.abs(rvx * tx + rvz * tz);
+
+            if (vRelN < 0) {
+                const closing = -vRelN;
+                const restitution = 0.28;
+                // Impulso por unidad de masa (topado para estabilidad física)
+                const j = clamp((1.0 + restitution) * closing * 0.52, 0.35, 16.5);
+
+                // Reacción en el auto del JUGADOR (velocidad lineal + patada de guiñada + sacudida de suspensión!)
+                const pdvx = nx * j;
+                const pdvz = nz * j;
+                const pDvLong = pdvx * pSin + pdvz * pCos;
+                const pDvLat  = pdvx * pCos - pdvz * pSin;
+                veh.vLong = clamp((veh.vLong || 0) + pDvLong, -22, 105);
+                veh.vLat  = clamp((veh.vLat  || 0) + pDvLat,  -22, 22);
+
+                // Torque de guiñada realista cuando el toque es descentrado en esquina delantera/trasera
+                const leverF = clamp(localF / halfL, -1, 1);
+                const leverR = clamp(localR / halfW, -1, 1);
+                const yawKick = isSideHit
+                    ? (-signR * leverF * j * 0.11)
+                    : (signF * leverR * j * 0.14);
+                veh.yawRate = clamp((veh.yawRate || 0) + yawKick, -3.6, 3.6);
+
+                // Sacudida 2-DOF en la carrocería del jugador
+                if (isSideHit) {
+                    veh.bodyRollVel = clamp((veh.bodyRollVel || 0) + signR * clamp(j * 0.26, 0.18, 1.35), -2.4, 2.4);
+                } else {
+                    veh.bodyPitchVel = clamp((veh.bodyPitchVel || 0) - signF * clamp(j * 0.18, 0.14, 1.10), -1.8, 1.8);
+                }
+
+                // Reacción opuesta real en el auto RIVAL IA (sale empujado, inclina suspensión y se desacomoda!)
+                if (isSideHit) {
+                    this._latVel = clamp(this._latVel - signR * clamp(j * 0.62, 0.4, 4.2), -5.0, 5.0);
+                    this._bodyRollVel = clamp(this._bodyRollVel - signR * clamp(j * 0.30, 0.20, 1.45), -2.4, 2.4);
+                    this._yawSlipRad = clamp(this._yawSlipRad + signR * leverF * clamp(j * 0.014, 0.01, 0.09), -0.14, 0.14);
+                } else {
+                    const aiSpeedDelta = -signF * clamp(j * 0.72, 0.4, 11.0);
+                    this.speedMs = clamp(this.speedMs + aiSpeedDelta, 0, (this._phys.maxSpeedKmhTarget + 8) / 3.6);
+                    this.speedKmh = this.speedMs * 3.6;
+                    this._bodyPitchVel = clamp(this._bodyPitchVel + signF * clamp(j * 0.22, 0.15, 1.25), -1.8, 1.8);
+                    this._latVel = clamp(this._latVel - leverR * clamp(j * 0.35, 0.2, 2.6), -4.2, 4.2);
+                }
+
+                // Sonido metálico de golpe de carrocería + vibración táctil en celular
+                if (this._contactCooldown <= 0 && closing > 0.75) {
+                    const intensity = clamp(closing / 13.5, 0.16, 0.96);
+                    this._contactCooldown = 0.26;
+                    if (this.ctx && this.ctx.bus) {
+                        this.ctx.bus.emit("vehicle:wallImpact", { intensity, isTecPro: false, side: isSideHit ? -signR : 0 });
+                    }
+                    if (navigator && typeof navigator.vibrate === "function") {
+                        try {
+                            const st = this.ctx && this.ctx.state && this.ctx.state.get("settings");
+                            if (!st || st.vibration !== false) {
+                                navigator.vibrate(Math.round(clamp(16 + intensity * 38, 16, 55)));
+                            }
+                        } catch (e) {}
+                    }
                 }
             }
+
+            // Roce continuo chapa con chapa mientras van pegados
+            if (isSideHit && vRelT > 1.8) {
+                veh.wallScrapeIntensity = Math.max(veh.wallScrapeIntensity || 0, clamp(vRelT / 16.0, 0.18, 0.65));
+            }
+            // Sincroniza visual del rival inmediatamente tras separación
+            this._syncPoseFromTrack(dt, false);
         }
 
         getBattleStatus(playerVehicle) {

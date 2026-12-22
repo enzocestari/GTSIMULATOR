@@ -129,6 +129,15 @@
             this.fuelFlowGain = null;
             this._fuelFlowActive = false;
 
+            // Motor 3D espacial del Rival IA (paneo estéreo + atenuación por distancia + Doppler real)
+            this.aiOscMain = null;
+            this.aiOscHarm = null;
+            this.aiOscSub = null;
+            this.aiFilter = null;
+            this.aiRes = null;
+            this.aiGain = null;
+            this.aiPanner = null;
+
             // Estado Zero-GC para limitador discreto 14-18 Hz y música de menú
             this._noiseBuf = null;
             this._pitCutTimer = 0;
@@ -240,6 +249,7 @@
             this.raceAudioActive = !!active;
             if (!this.raceAudioActive) {
                 this.setFuelFlowActive(false);
+                if (this.aiGain) this._safeSet(this.aiGain.gain, 0.0, 0.05);
             }
             this._refreshBusGains();
         }
@@ -359,6 +369,7 @@
                 this._initTurboAndTires();
                 this._initSurfaceAudio();
                 this._initPitAudio();
+                this._initRivalAudio();
                 this._initMenuPianoReverb();
                 this._tryLoadRealSamples();
 
@@ -594,6 +605,53 @@
             this.fuelFlowFilter.connect(this.fuelFlowGain);
             this.fuelFlowGain.connect(this.effectsBus);
             fuelSrc.start();
+        }
+
+        // Motor 3D espacial del Rival IA (V8 biturbo con paneo estéreo izquierda/derecha y efecto Doppler)
+        _initRivalAudio() {
+            const ac = this.ac;
+            this.aiPanner = createPannerSafe(ac);
+            this.aiPanner.connect(this.effectsBus);
+
+            this.aiGain = ac.createGain();
+            this.aiGain.gain.value = 0.0;
+            this.aiGain.connect(this.aiPanner);
+
+            this.aiRes = ac.createBiquadFilter();
+            this.aiRes.type = "peaking";
+            this.aiRes.frequency.value = 185;
+            this.aiRes.Q.value = 2.2;
+            this.aiRes.gain.value = 6.0;
+            this.aiRes.connect(this.aiGain);
+
+            this.aiFilter = ac.createBiquadFilter();
+            this.aiFilter.type = "lowpass";
+            this.aiFilter.frequency.value = 720;
+            this.aiFilter.Q.value = 1.5;
+            this.aiFilter.connect(this.aiRes);
+
+            this.aiOscMain = ac.createOscillator();
+            this.aiOscMain.type = "sawtooth";
+            this.aiOscMain.frequency.value = 82;
+
+            this.aiOscHarm = ac.createOscillator();
+            this.aiOscHarm.type = "triangle";
+            this.aiOscHarm.frequency.value = 164;
+
+            this.aiOscSub = ac.createOscillator();
+            this.aiOscSub.type = "sine";
+            this.aiOscSub.frequency.value = 41;
+
+            const gH = ac.createGain(); gH.gain.value = 0.44;
+            const gS = ac.createGain(); gS.gain.value = 0.56;
+
+            this.aiOscMain.connect(this.aiFilter);
+            this.aiOscHarm.connect(gH); gH.connect(this.aiFilter);
+            this.aiOscSub.connect(gS);  gS.connect(this.aiFilter);
+
+            this.aiOscMain.start();
+            this.aiOscHarm.start();
+            this.aiOscSub.start();
         }
 
         _initMenuPianoReverb() {
@@ -1240,10 +1298,67 @@
                 }
             }
 
-            // 6. Raspado de guardarraíl
+            // 6. Raspado de guardarraíl / roce chapa con chapa
             if (this.scrapeGain) {
                 const sc = clamp(veh.wallScrapeIntensity || 0, 0, 1);
                 this._safeSet(this.scrapeGain.gain, sc * 0.22, 0.03);
+            }
+
+            // 7. Motor 3D espacial del Rival IA (distancia real + paneo estéreo + Doppler + corte de cambio)
+            if (this.aiGain && this.aiOscMain) {
+                const ai = this.ctx && this.ctx.aiRival;
+                if (ai && ai.isActive() && ai._isVisible) {
+                    const dx = (ai.x || 0) - (veh.x || 0);
+                    const dz = (ai.z || 0) - (veh.z || 0);
+                    const dist = Math.hypot(dx, dz);
+
+                    if (dist < 115.0) {
+                        const prox = 1.0 / (1.0 + Math.pow(dist / 13.5, 1.55));
+                        const aiRpm = clamp(ai._rpm || 1200, 950, 8600);
+                        const aiThr = clamp(ai._throttleCmd || 0, 0, 1);
+                        const shiftDip = (ai._shiftTimer || 0) > 0 ? 0.36 : 1.0;
+
+                        // Efecto Doppler real por velocidad relativa radial (acercándose = más agudo, pasando = cae el tono!)
+                        const pSin = Math.sin(veh.heading || 0);
+                        const pCos = Math.cos(veh.heading || 0);
+                        const pvx = (veh.vLong || 0) * pSin + (veh.vLat || 0) * pCos;
+                        const pvz = (veh.vLong || 0) * pCos - (veh.vLat || 0) * pSin;
+                        const aSin = Math.sin(ai.heading || 0);
+                        const aCos = Math.cos(ai.heading || 0);
+                        const avx = (ai.speedMs || 0) * aSin;
+                        const avz = (ai.speedMs || 0) * aCos;
+                        const invD = 1.0 / Math.max(1.0, dist);
+                        const closingMs = ((pvx - avx) * dx + (pvz - avz) * dz) * invD;
+                        const doppler = clamp(1.0 + closingMs / 340.0, 0.85, 1.18);
+
+                        const isAstonAi = ai.vehicleSpec && ai.vehicleSpec.id === "aston_vantage_gte";
+                        const div = isAstonAi ? 15.4 : 14.2; // F40 V8 cigüeñal plano más agudo / Aston V8 más grave
+                        const firingHz = clamp((aiRpm / div) * doppler, 38, 820);
+
+                        this._safeSet(this.aiOscMain.frequency, firingHz, 0.03);
+                        this._safeSet(this.aiOscHarm.frequency, firingHz * (isAstonAi ? 1.5 : 2.0), 0.03);
+                        this._safeSet(this.aiOscSub.frequency,  firingHz * 0.5, 0.03);
+                        this._safeSet(this.aiRes.frequency, (isAstonAi ? 145 : 205) + (aiRpm / 8200) * 145, 0.05);
+
+                        // Absorción atmosférica por distancia: cerca suena filoso/presente, lejos más grave/cálido
+                        const airBright = 420 + prox * (1350 + aiThr * 1450) + (aiRpm / 8200) * 650 * prox;
+                        this._safeSet(this.aiFilter.frequency, clamp(airBright, 320, 4200), 0.04);
+
+                        const targetVol = clamp(prox * (0.14 + aiThr * 0.16) * shiftDip, 0.0, 0.30);
+                        this._safeSet(this.aiGain.gain, targetVol, 0.035);
+
+                        // Paneo estéreo izquierda/derecha según posición del rival respecto a tu auto
+                        if (this.aiPanner && this.aiPanner.pan) {
+                            const relRight = dx * pCos - dz * pSin;
+                            const pan = clamp(relRight / Math.max(3.0, dist), -0.88, 0.88);
+                            this._safeSet(this.aiPanner.pan, pan, 0.04);
+                        }
+                    } else {
+                        this._safeSet(this.aiGain.gain, 0.0, 0.06);
+                    }
+                } else {
+                    this._safeSet(this.aiGain.gain, 0.0, 0.06);
+                }
             }
         }
 
