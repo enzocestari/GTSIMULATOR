@@ -630,6 +630,9 @@
 
             this._startStudioLoop();
             await this._waitForGpuFrames(this._studioScene, 2);
+            if (this._studioProbe && this._studioProbe.cubeTexture && typeof this._studioProbe.cubeTexture.resetRefreshCounter === "function") {
+                try { this._studioProbe.cubeTexture.resetRefreshCounter(); } catch (e) {}
+            }
             await this._loadStudioVehicle(this._activeId, true);
 
             this._renderCarousel();
@@ -639,6 +642,9 @@
             if (this._optModalEl) this._optModalEl.classList.add("hidden");
 
             if (this.onShowLoading) this.onShowLoading(95, "Renderizando vehículo...");
+            if (this._studioProbe && this._studioProbe.cubeTexture && typeof this._studioProbe.cubeTexture.resetRefreshCounter === "function") {
+                try { this._studioProbe.cubeTexture.resetRefreshCounter(); } catch (e) {}
+            }
             await this._waitForGpuFrames(this._studioScene, 2);
             this._busy = false;
             if (this.onHideLoading) this.onHideLoading();

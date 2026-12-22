@@ -140,12 +140,19 @@
             this._frozenStaticMats.clear();
         }
 
+        _isWebGPUEngine() {
+            const eng = this.engine;
+            return !!(eng && (eng.isWebGPU || (eng.constructor && eng.constructor.name === "WebGPUEngine")));
+        }
+
         freezeStaticMaterialsAfterReady(scene = this.scene) {
             if (!scene || !Array.isArray(scene.materials)) return;
+            // En WebGPU (Android Chrome moderno), congelar PBRMaterials rompe bind groups cuando cambian IBL/sombras
+            if (this._isWebGPUEngine()) return;
             const gen = ++this._freezeGen;
             const doFreeze = () => {
                 if (gen !== this._freezeGen || !this.scene || this.scene.isDisposed) return;
-                // Esperar 2 cuadros completos renderizados para seguridad 100% WebGPU/WebGL2
+                // Esperar 2 cuadros completos renderizados para seguridad WebGL2
                 requestAnimationFrame(() => {
                     if (gen !== this._freezeGen || !this.scene || this.scene.isDisposed) return;
                     requestAnimationFrame(() => {
@@ -302,7 +309,6 @@
             skyMat.backFaceCulling = false;
             skyMat.fogEnabled = false;
             skyMat.disableDepthWrite = true;
-            skyMat.freeze();
             this.skyDome.material = skyMat;
 
             this.sunDisc = BABYLON.MeshBuilder.CreateSphere("gtSunDisc", {
@@ -321,7 +327,6 @@
             sunMat.albedoColor = new BABYLON.Color3(2.4, 2.05, 1.50);
             sunMat.fogEnabled = false;
             sunMat.disableDepthWrite = true;
-            sunMat.freeze();
             this.sunDisc.material = sunMat;
 
             // Luz hemisférica contenida para mantener profundidad real de sombras sobre el asfalto
@@ -357,6 +362,12 @@
             this.rimLight.intensity = 0.36;
         }
 
+        refreshEnvironmentIBL() {
+            if (this.envProbe && this.envProbe.cubeTexture && typeof this.envProbe.cubeTexture.resetRefreshCounter === "function") {
+                try { this.envProbe.cubeTexture.resetRefreshCounter(); } catch (e) {}
+            }
+        }
+
         _rebuildEnvironmentIBL(size, intensity) {
             if (this.envProbe) {
                 try { this.envProbe.dispose(); } catch (e) {}
@@ -369,6 +380,15 @@
                 this.envProbe = probe;
                 this.scene.environmentTexture = probe.cubeTexture;
                 this.scene.environmentIntensity = intensity;
+
+                // Garantiza captura IBL tras compilación de shaders en arranque frío (evita reflejos negros en WebGPU)
+                if (this.scene && typeof this.scene.executeWhenReady === "function") {
+                    this.scene.executeWhenReady(() => {
+                        if (this.envProbe === probe && !this.scene.isDisposed) {
+                            this.refreshEnvironmentIBL();
+                        }
+                    });
+                }
             } catch (e) {
                 console.warn("[GraphicsManager] IBL probe no disponible:", e.message || e);
             }
@@ -447,9 +467,8 @@
             }
 
             try {
-                // Cuando bloom está desactivado, RGBA8 ahorra 50% de ancho de banda en GPU móvil manteniendo ACES Filmic idéntico
-                const useHdr = !!useBloom;
-                const pipe = new BABYLON.DefaultRenderingPipeline("gt7Pipeline", useHdr, this.scene, [this.camera]);
+                // HDR obligatorio para que PBR lineal + ACES Filmic no aplaste sombras ni brillos metálicos
+                const pipe = new BABYLON.DefaultRenderingPipeline("gt7Pipeline", true, this.scene, [this.camera]);
                 pipe.samples = preset.msaaSamples || 1;
                 pipe.fxaaEnabled = !!preset.fxaa;
 

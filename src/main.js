@@ -1419,6 +1419,7 @@
                         showLoading(66, "Configurando física de vehículo y neumáticos...");
                         vehicle = sim.registerModule(new GT.VehiclePhysics(spec, spawn.pos));
                         vehicle.setTrackManager(trackMgr);
+                        sim.getContext().vehiclePhysics = vehicle;
 
                         showLoading(78, "Cargando modelo 3D del vehículo...");
                         await vehMgr.attachToVehicle(vehicle);
@@ -1437,6 +1438,7 @@
                         vehicle.bestLap = null;
                         vehicle.lap = 1;
                         vehicle.reset(spawn.pos, spawn.heading);
+                        sim.getContext().vehiclePhysics = vehicle;
 
                         showLoading(72, "Cargando modelo 3D del vehículo...");
                         await vehMgr.attachToVehicle(vehicle);
@@ -1462,6 +1464,7 @@
                     if (vid === "ferrari_f40" && cockpit2D && typeof cockpit2D.preload === "function") {
                         showLoading(85, "Cargando vista de cabina...");
                         await cockpit2D.preload("ferrari_f40");
+                        if (typeof cockpit2D.warmUp === "function") cockpit2D.warmUp("ferrari_f40");
                     }
 
                     showLoading(93, "Compilando shaders y gráficos en GPU...");
@@ -1487,6 +1490,9 @@
                     startRaceLoop();
                     startHudTicker();
                     await waitForSceneGpuReady(sim.scene, 3);
+                    if (sim.graphics && typeof sim.graphics.refreshEnvironmentIBL === "function") {
+                        sim.graphics.refreshEnvironmentIBL();
+                    }
                     if (sim.graphics && typeof sim.graphics.freezeStaticMaterialsAfterReady === "function") {
                         sim.graphics.freezeStaticMaterialsAfterReady(sim.scene);
                     }

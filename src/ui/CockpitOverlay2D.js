@@ -76,7 +76,14 @@
                 if (idx >= urls.length) { resolve(null); return; }
                 const url = urls[idx];
                 const img = new Image();
-                img.onload = () => resolve({ img, url });
+                img.decoding = "async";
+                img.onload = () => {
+                    if (typeof img.decode === "function") {
+                        img.decode().then(() => resolve({ img, url })).catch(() => resolve({ img, url }));
+                    } else {
+                        resolve({ img, url });
+                    }
+                };
                 img.onerror = () => { idx++; tryNext(); };
                 img.src = url;
             };
@@ -412,7 +419,7 @@
         const img = loaded.img;
         const natW = img.naturalWidth || 768;
         const natH = img.naturalHeight || 1024;
-        const maxH = 1100;
+        const maxH = 680;
         const scale = Math.min(1, maxH / natH);
         const w = Math.max(64, Math.round(natW * scale));
         const h = Math.max(64, Math.round(natH * scale));
@@ -757,7 +764,7 @@
                 rtt.renderList = null;
                 rtt.ignoreCameraViewport = true;
                 rtt.samples = 1;
-                rtt.refreshRate = 2;
+                rtt.refreshRate = 4;
                 rtt.renderParticles = false;
                 rtt.renderSprites = true;
                 rtt.clearColor = new BABYLON.Color4(0.56, 0.70, 0.86, 1.0);
@@ -783,8 +790,30 @@
                 this._mirrorCompCtx = compCtx;
                 this._mirrorImgData = mctx.createImageData(mw, mh);
                 this._mirrorBuf = new Uint8Array(mw * mh * 4);
+                this._mirrorDelayTimer = 0;
             } catch (e) {
                 console.warn("[CockpitOverlay2D] Espejo retrovisor RTT no disponible:", e);
+            }
+        }
+
+        _refreshMirrorRenderList() {
+            const scene = this.sim && this.sim.scene;
+            if (!scene || !this._mirrorRTT) return;
+            try {
+                // Evita renderizar mallas del auto propio, sombras de contacto o micro-props dentro del espejo
+                const skipRe = /^(veh|mule|gtContactShadow|gtBrakeGlow|gtFlame|pitAirPuff|pitMech|scnSkid|scnGrid|trkDot)/i;
+                const list = [];
+                const meshes = scene.meshes || [];
+                for (let i = 0; i < meshes.length; i++) {
+                    const m = meshes[i];
+                    if (!m || m.isDisposed() || !m.isEnabled() || !m.isVisible) continue;
+                    const nm = m.name || "";
+                    if (skipRe.test(nm)) continue;
+                    list.push(m);
+                }
+                this._mirrorRTT.renderList = list.length >= 4 ? list : null;
+            } catch (e) {
+                this._mirrorRTT.renderList = null;
             }
         }
 
@@ -794,6 +823,7 @@
             if (!scene.customRenderTargets) scene.customRenderTargets = [];
 
             if (active && !this._mirrorInScene) {
+                this._refreshMirrorRenderList();
                 if (scene.customRenderTargets.indexOf(this._mirrorRTT) === -1) {
                     scene.customRenderTargets.push(this._mirrorRTT);
                 }
@@ -801,6 +831,7 @@
                 this._mirrorFrameReady = false;
                 this._mirrorReading = false;
                 this._mirrorBlackCount = 0;
+                this._mirrorListAge = 0;
             } else if (!active && this._mirrorInScene) {
                 const idx = scene.customRenderTargets.indexOf(this._mirrorRTT);
                 if (idx !== -1) scene.customRenderTargets.splice(idx, 1);
@@ -813,6 +844,22 @@
         _updateRearMirror(dt, vehicle, mCfg) {
             this._mirrorRoadPhase += Math.abs(vehicle && vehicle.speedMs ? vehicle.speedMs : 0) * dt * 0.45;
             if (!this._mirrorCam || !this._mirrorRTT || !vehicle || !vehicle.chassisNode) return;
+
+            // Activa el RTT 3D 220 ms después de entrar a cabina para evitar cualquier tirón al cambiar de cámara
+            if (!this._mirrorInScene) {
+                this._mirrorDelayTimer = Math.max(0, (this._mirrorDelayTimer || 0) - dt);
+                if (this._mirrorDelayTimer <= 0) {
+                    this._setMirrorActive(true);
+                }
+                return;
+            }
+
+            // Re-sincroniza renderList cada 1.2 s al avanzar entre los 24 sectores de streaming
+            this._mirrorListAge = (this._mirrorListAge || 0) + dt;
+            if (this._mirrorListAge >= 1.2) {
+                this._mirrorListAge = 0;
+                this._refreshMirrorRenderList();
+            }
 
             const node = vehicle.chassisNode;
             const p = node.position;
@@ -850,7 +897,7 @@
             }
 
             this._mirrorAccum += dt;
-            const minInterval = this._mirrorBlackCount >= 6 ? 1.50 : 0.045;
+            const minInterval = this._mirrorBlackCount >= 6 ? 1.50 : 0.11;
             if (!this._mirrorFrameReady || this._mirrorReading || this._mirrorAccum < minInterval) return;
             if (typeof this._mirrorRTT.readPixels !== "function") return;
 
@@ -1203,6 +1250,54 @@
             }
         }
 
+        // Pre-calienta canvas 2D, diales Veglia y texturas GPU durante la pantalla de carga (cero tirón al entrar a cabina)
+        warmUp(vehicleId) {
+            const asset = this._cache.get(vehicleId);
+            if (!asset || !this.canvas || !this.ctx2d) return;
+            try {
+                this._resizeCanvas();
+                const cw = this.canvas.width;
+                const ch = this.canvas.height;
+                const coverScale = Math.max(cw / asset.imgW, ch / asset.imgH) * 1.032;
+                const drawW = asset.imgW * coverScale;
+                const prof = asset.profile;
+                const g = prof.gauges;
+
+                this._getOrBakeDialFace("rpm", g.rpm.rW * drawW, {
+                    minVal: 0, maxVal: g.rpm.maxVal, startDeg: 132, endDeg: 408,
+                    majorStep: 1000, minorPerMajor: 2, labelScale: 1000,
+                    unitText: "RPM x1000", brandText: "VEGLIA", redFrom: g.rpm.redStart, isSmall: false
+                });
+                this._getOrBakeDialFace("spd", g.speed.rW * drawW, {
+                    minVal: 0, maxVal: g.speed.maxVal, startDeg: 132, endDeg: 408,
+                    majorStep: 40, minorPerMajor: 2, labelScale: 1,
+                    unitText: "km/h", brandText: "VEGLIA", isSmall: false
+                });
+                this._getOrBakeDialFace("bst", g.boost.rW * drawW, {
+                    minVal: 0, maxVal: g.boost.maxVal, startDeg: 140, endDeg: 400,
+                    majorStep: 0.5, minorPerMajor: 2, unitText: "BAR", redFrom: 1.15, isSmall: true
+                });
+                this._getOrBakeDialFace("tmp", g.temp.rW * drawW, {
+                    minVal: g.temp.minVal, maxVal: g.temp.maxVal, startDeg: 145, endDeg: 395,
+                    majorStep: 30, minorPerMajor: 2, unitText: "°C", redFrom: 112, isSmall: true
+                });
+                this._getOrBakeDialFace("oil", g.oil.rW * drawW, {
+                    minVal: g.oil.minVal, maxVal: g.oil.maxVal, startDeg: 145, endDeg: 395,
+                    majorStep: 2, minorPerMajor: 2, unitText: "OIL", isSmall: true
+                });
+                if (asset.wheel) this._getWheelShadowCanvas(prof.wheel.diamW * drawW);
+
+                // Fuerza subida temprana a textura del compositor 2D (invisible porque canvas está display:none)
+                const ctx = this.ctx2d;
+                ctx.clearRect(0, 0, cw, ch);
+                if (asset.cockpit) ctx.drawImage(asset.cockpit, 0, 0, 16, 16);
+                if (asset.wheel) ctx.drawImage(asset.wheel, 0, 0, 16, 16);
+                if (asset.arms && asset.arms.left) ctx.drawImage(asset.arms.left.canvas, 0, 0, 16, 16);
+                if (asset.arms && asset.arms.right) ctx.drawImage(asset.arms.right.canvas, 0, 0, 16, 16);
+                ctx.clearRect(0, 0, cw, ch);
+            } catch (e) {}
+        }
+
         _setCar3DVisible(vehicle, visible) {
             if (!visible) {
                 if (this._hiddenCarMeshes.length > 0) return;
@@ -1226,22 +1321,12 @@
         _setOldGlovesHidden(hide) {
             if (hide) {
                 if (this._hiddenGloveEls.length > 0) return;
-                const found = new Set();
-                try {
-                    document.querySelectorAll('img[src*="driver_gloves"], [id*="glove" i], [class*="glove" i]').forEach((el) => {
-                        if (el && el !== this.canvas) found.add(el);
-                    });
-                } catch (e) {}
                 const vm = this.vehicleManager;
-                if (vm && typeof vm === "object") {
-                    Object.keys(vm).forEach((k) => {
-                        if (/glove|hand/i.test(k) && vm[k] && vm[k].style) found.add(vm[k]);
-                    });
-                }
-                found.forEach((el) => {
+                if (vm && vm._glovesWrap && vm._glovesWrap.style) {
+                    const el = vm._glovesWrap;
                     this._hiddenGloveEls.push({ el, prevDisplay: el.style.display });
                     el.style.display = "none";
-                });
+                }
             } else {
                 while (this._hiddenGloveEls.length) {
                     const rec = this._hiddenGloveEls.pop();
@@ -1253,6 +1338,7 @@
         _deactivate(vehicle) {
             if (!this._active) return;
             this._active = false;
+            this._mirrorDelayTimer = 0;
             this._setMirrorActive(false);
             if (this.canvas) this.canvas.style.display = "none";
             this._setCar3DVisible(vehicle, true);
@@ -1572,7 +1658,7 @@
                 if (this.canvas) this.canvas.style.display = "block";
                 this._setCar3DVisible(vehicle, false);
                 this._setOldGlovesHidden(true);
-                this._setMirrorActive(true);
+                this._mirrorDelayTimer = 0.22;
             }
 
             this._positionCleanRoadCamera(vehicle, prof.eye3D);

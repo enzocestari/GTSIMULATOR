@@ -1498,7 +1498,7 @@
         uvs.push(0, d / tm, 1, d / tm);
         if (i < n) {
           const b = i * 2;
-          idx.push(b, b + 2, b + 1, b + 2, b + 3, b + 1);
+          idx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3);
         }
       }
 
@@ -2081,8 +2081,9 @@
             if (rw > 0) {
               const p0 = (rw - 1) * 3;
               const p1 = rw * 3;
-              if (sd > 0) idx.push(p0, p1, p0 + 1, p1, p1 + 1, p0 + 1, p0 + 1, p1 + 1, p0 + 2, p1 + 1, p1 + 2, p0 + 2);
-              else        idx.push(p0, p0 + 1, p1, p1, p0 + 1, p1 + 1, p0 + 1, p0 + 2, p1 + 1, p1 + 1, p0 + 2, p1 + 2);
+              // Winding a mano izquierda Babylon para normales hacia arriba (+Y), elimina el terreno negro detrás de guardarraíls
+              if (sd > 0) idx.push(p0, p0 + 1, p1, p1, p0 + 1, p1 + 1, p0 + 1, p0 + 2, p1 + 1, p1 + 1, p0 + 2, p1 + 2);
+              else        idx.push(p0, p1, p0 + 1, p1, p1 + 1, p0 + 1, p0 + 1, p1 + 1, p0 + 2, p1 + 1, p1 + 2, p0 + 2);
             }
             rw++;
             if (kk === kEnd) break;
@@ -2205,7 +2206,8 @@
             };
             if (pv) {
               pushQuad(aP, aU, aI, pv.ib, cu.ib, cu.it, pv.it, pv.u, cu.u, 1, 0);
-              pushQuad(aP, aU, aI, pv.it, cu.it, cu.ot, pv.ot, pv.u, cu.u, 0, 0.25);
+              if (sd > 0) pushQuad(aP, aU, aI, pv.it, pv.ot, cu.ot, cu.it, pv.u, cu.u, 0, 0.25);
+              else        pushQuad(aP, aU, aI, pv.it, cu.it, cu.ot, pv.ot, pv.u, cu.u, 0, 0.25);
               pushQuad(aP, aU, aI, cu.ob, pv.ob, pv.ot, cu.ot, cu.u, pv.u, 1, 0);
             }
             pv = cu;

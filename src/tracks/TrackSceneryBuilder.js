@@ -475,6 +475,7 @@
       gravelTex.hasAlpha = true;
       gravelTex.update(true);
       upgradeTex(trackMgr, gravelTex, 6);
+      gravelTex.wrapU = BABYLON.Texture.CLAMP_ADDRESSMODE;
 
       const gravelMat = this._trackMat(new BABYLON.PBRMaterial("scnGravelMat", scene));
       gravelMat.albedoTexture = gravelTex;
@@ -569,9 +570,14 @@
       c.closePath();
       c.fill();
 
+      // Margen superior 100% transparente + CLAMP en V para evitar franja oscura horizontal en el cielo por mipmap wrap
+      c.clearRect(0, 0, 1024, 6);
+
       dt.hasAlpha = true;
       dt.update(true);
       upgradeTex(trackMgr, dt, 4);
+      dt.wrapU = BABYLON.Texture.WRAP_ADDRESSMODE;
+      dt.wrapV = BABYLON.Texture.CLAMP_ADDRESSMODE;
 
       const mat = this._trackMat(new BABYLON.PBRMaterial("scnHorizon360Mat", scene));
       mat.unlit = true;
@@ -593,7 +599,7 @@
         sideOrientation: BABYLON.Mesh.BACKSIDE
       }, scene);
       ring.parent = root;
-      ring.position.set(cx, 76, cz);
+      ring.position.set(cx, 68, cz);
       ring.material = mat;
       ring.isPickable = false;
       ring.receiveShadows = false;
@@ -1516,13 +1522,13 @@
       }
     }
 
-    // 9. Segunda y tercera línea de bosque denso del parque (1 solo SpriteManager ultra liviano con culling por sector)
+    // 9. Segunda línea de bosque lejano del parque con 4 siluetas distintas (evita árboles repetidos y reduce overdraw)
     _buildSecondaryForestLayer(trackMgr, scene) {
       const tl = trackMgr.totalLength || 5793;
       const rng = createRng(7719);
       const positions = [];
 
-      for (let d = 20; d < tl; d += 22) {
+      for (let d = 26; d < tl; d += 36) {
         const hit = sampleAtDist(trackMgr, d);
         if (!hit || !hit.s) continue;
         const s = hit.s;
@@ -1532,77 +1538,139 @@
 
         for (const side of [-1, 1]) {
           if (isBlockedByPit(trackMgr, s, side)) continue;
-          if (side < 0 && (d < 165 || d > tl - 135)) continue;
+          if (side < 0 && (d < 175 || d > tl - 145)) continue;
 
           const bLat = getBarrierLat(s, side);
-          const depth2 = bLat + 14.0 + rng() * 16.0;
-          const depth3 = bLat + 28.0 + rng() * 26.0;
           const gy = getGroundYAtLat(s, side * (s.halfW || 6.5));
-
-          for (const dep of [depth2, depth3]) {
-            if (rng() > 0.72) continue;
-            const lat = side * dep;
-            const jitterT = (rng() - 0.5) * 14.0;
-            const h = 12.5 + rng() * 9.5;
-            positions.push({
-              x: s.pos.x + s.right.x * lat + s.flatTan.x * jitterT,
-              y: gy + h * 0.44,
-              z: s.pos.z + s.right.z * lat + s.flatTan.z * jitterT,
-              w: h * (0.80 + rng() * 0.28),
-              h,
-              tint: 0.72 + rng() * 0.24,
-              sectorIdx: secIdx
-            });
-          }
+          // Solo una línea trasera más profunda (26–54 m) para profundidad natural sin tapar ni clonar los árboles cercanos
+          if (rng() > 0.62) continue;
+          const dep = bLat + 26.0 + rng() * 28.0;
+          const lat = side * dep;
+          const jitterT = (rng() - 0.5) * 18.0;
+          const h = 13.5 + rng() * 10.0;
+          positions.push({
+            x: s.pos.x + s.right.x * lat + s.flatTan.x * jitterT,
+            y: gy + h * 0.43,
+            z: s.pos.z + s.right.z * lat + s.flatTan.z * jitterT,
+            w: h * (0.86 + rng() * 0.34),
+            h,
+            cell: Math.floor(rng() * 4),
+            tint: 0.78 + rng() * 0.22,
+            sectorIdx: secIdx
+          });
         }
       }
 
-      if (!positions.length) return;
+      if (!positions.length || !this._root || this._root.isDisposed()) return;
 
-      const buildWithUrl = (texUrl, natW, natH) => {
-        if (!this._root || this._root.isDisposed()) return;
-        try {
-          const mgr = new BABYLON.SpriteManager(
-            "scnForestCanopyMgr",
-            texUrl,
-            positions.length,
-            { width: natW || 1024, height: natH || 1024 },
-            scene
-          );
-          mgr.isPickable = false;
-          mgr.fogEnabled = true;
-          if (mgr.texture) mgr.texture.anisotropicFilteringLevel = 2;
-          this._spriteMgrs.push(mgr);
+      try {
+        // Atlas procedural liviano de 4 siluetas distintas de árboles del Parque de Monza (512x128 -> 4 celdas de 128x128)
+        const atlasCvs = document.createElement("canvas");
+        atlasCvs.width = 512;
+        atlasCvs.height = 128;
+        const g = atlasCvs.getContext("2d");
+        g.clearRect(0, 0, 512, 128);
 
-          const sectors = trackMgr._sectors || [];
-          for (let i = 0; i < positions.length; i++) {
-            const p = positions[i];
-            const sp = new BABYLON.Sprite("scnForestTree_" + i, mgr);
-            sp.position.set(p.x, p.y, p.z);
-            sp.width = p.w;
-            sp.height = p.h;
-            sp.invertU = (i % 2 === 1);
-            sp.color = new BABYLON.Color4(p.tint * 0.90, p.tint, p.tint * 0.86, 1.0);
-            const sec = sectors[p.sectorIdx];
-            if (sec && Array.isArray(sec.sprites)) {
-              sp.isVisible = !!sec.visible;
-              sec.sprites.push(sp);
-            }
+        const drawCanopyTree = (ox, seed, style) => {
+          const r = createRng(seed);
+          // Tronco natural con corteza oscura y horquilla sutil
+          g.fillStyle = "#342a1f";
+          const tw = style === 2 ? 5 : 8;
+          g.fillRect(ox + 64 - tw * 0.5, 86, tw, 40);
+          g.fillStyle = "#241d15";
+          g.fillRect(ox + 64, 88, Math.max(2, tw * 0.45), 38);
+
+          // Paleta realista olivo/bosque de Monza calibrada al tono fotográfico de tree_monza.webp
+          const pal = [
+            ["#152112", "#223319", "#344822", "#4b5f2c", "#627337"],
+            ["#172313", "#26381b", "#394d24", "#51642e", "#69793a"],
+            ["#121f14", "#1d311d", "#2c4527", "#3d5932", "#506c3d"],
+            ["#1a2513", "#2b3b1b", "#405224", "#586a2f", "#71803c"]
+          ][style];
+
+          // Base oscura interna para volumen y oclusión ambiental de copa
+          const cores = style === 2
+            ? [[0, 62, 16], [0, 44, 13], [0, 28, 9]]
+            : (style === 3
+              ? [[-18, 56, 22], [18, 52, 22], [0, 46, 20]]
+              : [[0, 56, 28], [-12, 46, 20], [12, 48, 19]]);
+          g.fillStyle = pal[0];
+          for (let c = 0; c < cores.length; c++) {
+            g.beginPath();
+            g.arc(ox + 64 + cores[c][0], cores[c][1], cores[c][2], 0, Math.PI * 2);
+            g.fill();
           }
-        } catch (e) {}
-      };
 
-      const urls = ["./assets/textures/tree_monza.webp", "./assets/textures/tree_monza.png"];
-      let uIdx = 0;
-      const tryNext = () => {
-        if (uIdx >= urls.length) return;
-        const url = urls[uIdx++];
-        const pr = new Image();
-        pr.onload = () => buildWithUrl(url, pr.naturalWidth, pr.naturalHeight);
-        pr.onerror = () => tryNext();
-        pr.src = url;
-      };
-      tryNext();
+          // 190 racimos finos de follaje irregular (cero círculos planos tipo dibujo)
+          const leaves = style === 2 ? 150 : 210;
+          for (let i = 0; i < leaves; i++) {
+            let cx, cy;
+            if (style === 2) {
+              const t = r();
+              cx = ox + 64 + (r() - 0.5) * (8 + t * 34);
+              cy = 16 + t * 76;
+            } else if (style === 3) {
+              const lobe = (i % 3 === 0) ? -19 : ((i % 3 === 1) ? 19 : 0);
+              const ang = r() * Math.PI * 2;
+              const dist = Math.sqrt(r()) * 26;
+              cx = ox + 64 + lobe + Math.cos(ang) * dist;
+              cy = 52 + Math.sin(ang) * dist * 0.78;
+            } else if (style === 1) {
+              const ang = r() * Math.PI * 2;
+              const dist = Math.sqrt(r()) * 34;
+              cx = ox + 64 + Math.cos(ang) * dist * 0.88;
+              cy = 48 + Math.sin(ang) * dist * 0.96;
+            } else {
+              const ang = r() * Math.PI * 2;
+              const dist = Math.sqrt(r()) * 36;
+              cx = ox + 64 + Math.cos(ang) * dist;
+              cy = 55 + Math.sin(ang) * dist * 0.82;
+            }
+            const sunBias = clamp((1.0 - (cy - 14) / 82) * 0.75 + ((cx - (ox + 64)) / 90) * 0.25 + (r() - 0.4) * 0.45, 0, 0.99);
+            g.fillStyle = pal[Math.floor(sunBias * pal.length)];
+            const rx = 2.6 + r() * 4.8;
+            const ry = 2.2 + r() * 4.0;
+            g.beginPath();
+            g.ellipse(cx, cy, rx, ry, r() * Math.PI, 0, Math.PI * 2);
+            g.fill();
+          }
+        };
+
+        drawCanopyTree(0,   1103, 0);
+        drawCanopyTree(128, 2207, 1);
+        drawCanopyTree(256, 3313, 2);
+        drawCanopyTree(384, 4421, 3);
+
+        const dataUrl = atlasCvs.toDataURL("image/png");
+        const mgr = new BABYLON.SpriteManager(
+          "scnForestCanopyMgr",
+          dataUrl,
+          positions.length,
+          { width: 128, height: 128 },
+          scene
+        );
+        mgr.isPickable = false;
+        mgr.fogEnabled = true;
+        if (mgr.texture) mgr.texture.anisotropicFilteringLevel = 2;
+        this._spriteMgrs.push(mgr);
+
+        const sectors = trackMgr._sectors || [];
+        for (let i = 0; i < positions.length; i++) {
+          const p = positions[i];
+          const sp = new BABYLON.Sprite("scnForestTree_" + i, mgr);
+          sp.cellIndex = p.cell;
+          sp.position.set(p.x, p.y, p.z);
+          sp.width = p.w;
+          sp.height = p.h;
+          sp.invertU = (i % 2 === 1);
+          sp.color = new BABYLON.Color4(p.tint * 0.90, p.tint, p.tint * 0.88, 1.0);
+          const sec = sectors[p.sectorIdx];
+          if (sec && Array.isArray(sec.sprites)) {
+            sp.isVisible = !!sec.visible;
+            sec.sprites.push(sp);
+          }
+        }
+      } catch (e) {}
     }
   }
 

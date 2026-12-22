@@ -195,6 +195,7 @@
             // Carga diferida: no descarga driver_gloves.webp en el F40 (que usa CockpitOverlay2D) ni fuera de cabina 3D
             if (need3dGloves && !this._glovesLoadStarted) {
                 this._glovesLoadStarted = true;
+                this._glovesImg.decoding = "async";
                 this._glovesImg.src = "./assets/textures/driver_gloves.webp";
             }
             const isCockpit = this._glovesAvailable && need3dGloves;
