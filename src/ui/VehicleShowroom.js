@@ -37,6 +37,8 @@
             this._turntable = null;
             this._carRoot = null;
             this._loadSeq = 0;
+            this._thumbSeq = 0;
+            this._isCapturingThumb = false;
 
             this._renderLoopFn = null;
             this._lastRenderTs = 0;
@@ -752,6 +754,7 @@
 
             if (this.onShowLoading) this.onShowLoading(95, "Renderizando vehículo...");
             await this._waitForGpuFrames(this._studioScene, 2);
+            await this._calibrateThumbOrientation();
             this._busy = false;
             if (this.onHideLoading) this.onHideLoading();
 
@@ -760,6 +763,8 @@
 
         close() {
             this.isOpenFlag = false;
+            this._thumbSeq++;
+            this._isCapturingThumb = false;
             this._stopStudioLoop();
 
             const canvas = this.sim && this.sim.canvas ? this.sim.canvas : document.getElementById("renderCanvas");
@@ -777,7 +782,7 @@
             this._lastRenderTs = performance.now();
 
             this._renderLoopFn = () => {
-                if (!this.isOpenFlag || !this._studioScene) return;
+                if (!this.isOpenFlag || !this._studioScene || this._isCapturingThumb) return;
                 const now = performance.now();
                 const dt = Math.min(0.05, Math.max(0.001, (now - this._lastRenderTs) / 1000));
                 this._lastRenderTs = now;
@@ -810,6 +815,7 @@
             let pm = null;
             const prevClear = this._studioScene.clearColor.clone();
             const prevVis = this._studioScene.meshes.map((m) => [m, m.isVisible]);
+            this._isCapturingThumb = true;
             try {
                 probe = BABYLON.MeshBuilder.CreateSphere("srOrientProbe", { diameter: 0.48, segments: 8 }, this._studioScene);
                 probe.position.set(0, 1.32, 0);
@@ -858,9 +864,10 @@
                 for (const [m, v] of prevVis) {
                     if (m && !m.isDisposed()) m.isVisible = v;
                 }
-                this._studioScene.clearColor.copyFrom(prevClear);
+                if (this._studioScene) this._studioScene.clearColor.copyFrom(prevClear);
                 if (probe) try { probe.dispose(); } catch (e) {}
                 if (pm) try { pm.dispose(); } catch (e) {}
+                this._isCapturingThumb = false;
             }
         }
 
@@ -909,9 +916,12 @@
             }
 
             try {
-                const res = await BABYLON.SceneLoader.ImportMeshAsync("", folder, file, this._studioScene);
+                const runGlb = GT.enqueueGlbLoad || ((fn) => fn());
+                const res = await runGlb(() => BABYLON.SceneLoader.ImportMeshAsync("", folder, file, this._studioScene));
                 if (seq !== this._loadSeq || !this._studioScene) {
-                    for (const m of res.meshes) { try { m.dispose(); } catch (e) {} }
+                    if (res && res.meshes) {
+                        for (const m of res.meshes) { try { m.dispose(); } catch (e) {} }
+                    }
                     return;
                 }
 
@@ -986,13 +996,15 @@
             const engine = this._getEngine();
             if (!engine) return;
 
+            const thumbSeq = ++this._thumbSeq;
             await this._calibrateThumbOrientation();
-            if (!this.isOpenFlag || !this._carRoot) return;
+            if (!this.isOpenFlag || !this._carRoot || thumbSeq !== this._thumbSeq) return;
 
             const prevRotY = this._turntable ? this._turntable.rotation.y : 0;
             const prevClear = this._studioScene.clearColor.clone();
             const hideNames = new Set(["srStudioDome", "srStudioFloor", "srRing", "srSB1"]);
             const prevVis = [];
+            this._isCapturingThumb = true;
             try {
                 if (this._turntable) this._turntable.rotation.y = 0;
                 this._studioScene.clearColor = new BABYLON.Color4(0, 0, 0, 0);
@@ -1004,9 +1016,9 @@
                 }
 
                 const rawUrl = await this._screenshotWithTimeout(engine, this._thumbCam, { width: 220, height: 120 }, 1400);
-                if (rawUrl) {
+                if (rawUrl && thumbSeq === this._thumbSeq) {
                     const cleanUrl = await this._processThumbDataUrl(rawUrl, !!this._thumbNeedsFlipY);
-                    if (cleanUrl) {
+                    if (cleanUrl && thumbSeq === this._thumbSeq) {
                         this._thumbCache.set(vehicleId, cleanUrl);
                         this._applyThumbToCard(vehicleId, cleanUrl);
                     }
@@ -1018,6 +1030,7 @@
                 }
                 if (this._studioScene) this._studioScene.clearColor.copyFrom(prevClear);
                 if (this._turntable) this._turntable.rotation.y = prevRotY;
+                this._isCapturingThumb = false;
             }
         }
 
@@ -1128,6 +1141,7 @@
         }
 
         _handleStartClick() {
+            if (this._busy) return;
             const item = this._catalog.find((c) => c.id === this._activeId);
             if (!item) return;
 

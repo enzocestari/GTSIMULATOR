@@ -1461,13 +1461,17 @@
                     hideBrakeAlertNow();
                     closePitUi();
 
+                    const yieldFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+
                     if (vid === "ferrari_f40" && cockpit2D && typeof cockpit2D.preload === "function") {
                         showLoading(85, "Cargando vista de cabina...");
+                        await yieldFrame();
                         await cockpit2D.preload("ferrari_f40");
                         if (typeof cockpit2D.warmUp === "function") cockpit2D.warmUp("ferrari_f40");
                     }
 
                     showLoading(93, "Compilando shaders y gráficos en GPU...");
+                    await yieldFrame();
                     sim.scene.activeCamera = sim.camera;
                     sim.graphics.syncCanvasSize(true);
                     if (typeof trackMgr.updateSectorStreaming === "function" && vehicle && vehicle.chassisNode) {
@@ -1490,6 +1494,9 @@
                     startRaceLoop();
                     startHudTicker();
                     await waitForSceneGpuReady(sim.scene, 3);
+                    if (vid === "ferrari_f40" && cockpit2D && typeof cockpit2D.warmUpMirrorGpu === "function") {
+                        await cockpit2D.warmUpMirrorGpu(vehicle);
+                    }
                     if (sim.graphics && typeof sim.graphics.refreshEnvironmentIBL === "function") {
                         sim.graphics.refreshEnvironmentIBL();
                     }

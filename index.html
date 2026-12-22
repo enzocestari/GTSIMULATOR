@@ -1245,11 +1245,24 @@
         };
         window.addEventListener("error", function (ev) {
             var src = ev.filename ? (" (" + ev.filename.split("/").pop() + ":" + ev.lineno + ")") : "";
-            window.__gtBootError((ev.message || "Error de script") + src);
+            var ov = document.getElementById("bootOverlay");
+            var visible = ov && !ov.classList.contains("hidden") && ov.style.display !== "none";
+            if (visible) {
+                window.__gtBootError((ev.message || "Error de script") + src);
+            } else {
+                console.error("[GTsimulation Runtime Error]", (ev.message || "Error de script") + src, ev.error || "");
+            }
         });
         window.addEventListener("unhandledrejection", function (ev) {
             var r = ev.reason;
-            window.__gtBootError(r && r.message ? r.message : String(r));
+            var msg = r && r.message ? r.message : String(r);
+            var ov = document.getElementById("bootOverlay");
+            var visible = ov && !ov.classList.contains("hidden") && ov.style.display !== "none";
+            if (visible) {
+                window.__gtBootError(msg);
+            } else {
+                console.error("[GTsimulation UnhandledRejection]", msg, r && r.stack ? r.stack : "");
+            }
         });
     </script>
 

@@ -272,9 +272,16 @@
       this._buildPropsBySector(scene, spec);
       this._buildMonzaParkTreesBySector(scene);
 
-      // Carga diferida y no-bloqueante de props low-poly 3D de boxes (./assets/props/)
+      // Carga serializada y segura de props 3D de boxes (evita carrera con el GLB del vehículo al 78%)
       if (this.pitProps && typeof this.pitProps.loadAll === "function") {
-        this.pitProps.loadAll(scene);
+        try {
+          await Promise.race([
+            this.pitProps.loadAll(scene),
+            new Promise((resolve) => setTimeout(resolve, 6000))
+          ]);
+        } catch (pitErr) {
+          console.warn("[TrackManager] pitProps.loadAll omitido:", pitErr && pitErr.message ? pitErr.message : pitErr);
+        }
       }
 
       const spw = this.getSpawnTransform();
@@ -1341,8 +1348,9 @@
     // =========================================================================
     async _tryLoadGLB(scene, folder, file, cfg) {
       try {
-        const res = await BABYLON.SceneLoader.ImportMeshAsync("", folder, file, scene);
-        if (!res || !res.meshes || !res.meshes.length) return false;
+        const runGlb = GT.enqueueGlbLoad || ((fn) => fn());
+        const res = await runGlb(() => BABYLON.SceneLoader.ImportMeshAsync("", folder, file, scene));
+        if (!res || !Array.isArray(res.meshes) || !res.meshes.length) return false;
 
         const asphaltName = (cfg && cfg.asphaltMeshName) || "monza_asphalt";
         const rd = res.meshes.find((m) => m.name === asphaltName);

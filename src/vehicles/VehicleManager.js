@@ -397,8 +397,9 @@
 
         async _tryLoadGLB(scene, folder, file) {
             try {
-                const res = await BABYLON.SceneLoader.ImportMeshAsync("", folder, file, scene);
-                if (!res || !res.meshes || res.meshes.length === 0) return false;
+                const runGlb = GT.enqueueGlbLoad || ((fn) => fn());
+                const res = await runGlb(() => BABYLON.SceneLoader.ImportMeshAsync("", folder, file, scene));
+                if (!res || !Array.isArray(res.meshes) || res.meshes.length === 0) return false;
 
                 if (res.animationGroups) res.animationGroups.forEach((ag) => ag.stop());
 
@@ -1025,8 +1026,9 @@
         }
 
         applyPaint(paintId, saveState = true) {
-            const cat = GT.PAINT_CATALOG;
+            const cat = Array.isArray(GT.PAINT_CATALOG) ? GT.PAINT_CATALOG : [];
             const spec = cat.find((p) => p.id === paintId) || cat[0];
+            if (!spec) return null;
 
             if (this.mats.paint) {
                 const p = this.mats.paint;

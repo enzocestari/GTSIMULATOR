@@ -1563,114 +1563,111 @@
 
       if (!positions.length || !this._root || this._root.isDisposed()) return;
 
-      try {
-        // Atlas procedural liviano de 4 siluetas distintas de árboles del Parque de Monza (512x128 -> 4 celdas de 128x128)
-        const atlasCvs = document.createElement("canvas");
-        atlasCvs.width = 512;
-        atlasCvs.height = 128;
-        const g = atlasCvs.getContext("2d");
-        g.clearRect(0, 0, 512, 128);
+      const img = new Image();
+      img.decoding = "async";
+      img.onload = () => {
+        if (!this._root || this._root.isDisposed()) return;
+        try {
+          // Atlas fotográfico de 4 siluetas distintas generado directo desde tree_monza.webp (1024x256 -> 4 celdas de 256x256, 0 KB extra)
+          const cell = 256;
+          const atlasCvs = document.createElement("canvas");
+          atlasCvs.width = cell * 4;
+          atlasCvs.height = cell;
+          const g = atlasCvs.getContext("2d");
+          g.clearRect(0, 0, atlasCvs.width, atlasCvs.height);
 
-        const drawCanopyTree = (ox, seed, style) => {
-          const r = createRng(seed);
-          // Tronco natural con corteza oscura y horquilla sutil
-          g.fillStyle = "#342a1f";
-          const tw = style === 2 ? 5 : 8;
-          g.fillRect(ox + 64 - tw * 0.5, 86, tw, 40);
-          g.fillStyle = "#241d15";
-          g.fillRect(ox + 64, 88, Math.max(2, tw * 0.45), 38);
+          const scratch = document.createElement("canvas");
+          scratch.width = cell;
+          scratch.height = cell;
+          const sg = scratch.getContext("2d");
 
-          // Paleta realista olivo/bosque de Monza calibrada al tono fotográfico de tree_monza.webp
-          const pal = [
-            ["#152112", "#223319", "#344822", "#4b5f2c", "#627337"],
-            ["#172313", "#26381b", "#394d24", "#51642e", "#69793a"],
-            ["#121f14", "#1d311d", "#2c4527", "#3d5932", "#506c3d"],
-            ["#1a2513", "#2b3b1b", "#405224", "#586a2f", "#71803c"]
-          ][style];
-
-          // Base oscura interna para volumen y oclusión ambiental de copa
-          const cores = style === 2
-            ? [[0, 62, 16], [0, 44, 13], [0, 28, 9]]
-            : (style === 3
-              ? [[-18, 56, 22], [18, 52, 22], [0, 46, 20]]
-              : [[0, 56, 28], [-12, 46, 20], [12, 48, 19]]);
-          g.fillStyle = pal[0];
-          for (let c = 0; c < cores.length; c++) {
-            g.beginPath();
-            g.arc(ox + 64 + cores[c][0], cores[c][1], cores[c][2], 0, Math.PI * 2);
-            g.fill();
-          }
-
-          // 190 racimos finos de follaje irregular (cero círculos planos tipo dibujo)
-          const leaves = style === 2 ? 150 : 210;
-          for (let i = 0; i < leaves; i++) {
-            let cx, cy;
-            if (style === 2) {
-              const t = r();
-              cx = ox + 64 + (r() - 0.5) * (8 + t * 34);
-              cy = 16 + t * 76;
-            } else if (style === 3) {
-              const lobe = (i % 3 === 0) ? -19 : ((i % 3 === 1) ? 19 : 0);
-              const ang = r() * Math.PI * 2;
-              const dist = Math.sqrt(r()) * 26;
-              cx = ox + 64 + lobe + Math.cos(ang) * dist;
-              cy = 52 + Math.sin(ang) * dist * 0.78;
-            } else if (style === 1) {
-              const ang = r() * Math.PI * 2;
-              const dist = Math.sqrt(r()) * 34;
-              cx = ox + 64 + Math.cos(ang) * dist * 0.88;
-              cy = 48 + Math.sin(ang) * dist * 0.96;
-            } else {
-              const ang = r() * Math.PI * 2;
-              const dist = Math.sqrt(r()) * 36;
-              cx = ox + 64 + Math.cos(ang) * dist;
-              cy = 55 + Math.sin(ang) * dist * 0.82;
+          const renderCell = (cellIdx, drawFn, tintRgba) => {
+            sg.globalCompositeOperation = "source-over";
+            sg.clearRect(0, 0, cell, cell);
+            sg.imageSmoothingEnabled = true;
+            sg.imageSmoothingQuality = "high";
+            drawFn(sg);
+            if (tintRgba) {
+              sg.globalCompositeOperation = "source-atop";
+              sg.fillStyle = tintRgba;
+              sg.fillRect(0, 0, cell, cell);
+              sg.globalCompositeOperation = "source-over";
             }
-            const sunBias = clamp((1.0 - (cy - 14) / 82) * 0.75 + ((cx - (ox + 64)) / 90) * 0.25 + (r() - 0.4) * 0.45, 0, 0.99);
-            g.fillStyle = pal[Math.floor(sunBias * pal.length)];
-            const rx = 2.6 + r() * 4.8;
-            const ry = 2.2 + r() * 4.0;
-            g.beginPath();
-            g.ellipse(cx, cy, rx, ry, r() * Math.PI, 0, Math.PI * 2);
-            g.fill();
+            g.drawImage(scratch, cellIdx * cell, 0);
+          };
+
+          const drawTree = (ctx, cx, bottomY, w, h, flipX) => {
+            ctx.save();
+            ctx.translate(cx, bottomY);
+            if (flipX) ctx.scale(-1, 1);
+            ctx.drawImage(img, -w * 0.5, -h, w, h);
+            ctx.restore();
+          };
+
+          // Celda 0: Roble amplio clásico de Monza con leve baño cálido
+          renderCell(0, (c) => {
+            drawTree(c, 128, 252, 232, 236, false);
+          }, "rgba(38, 52, 22, 0.14)");
+
+          // Celda 1: Ejemplar más alto y esbelto espejado, tono bosque profundo
+          renderCell(1, (c) => {
+            drawTree(c, 128, 252, 168, 246, true);
+          }, "rgba(18, 40, 24, 0.24)");
+
+          // Celda 2: Macizo doble asimétrico (rompe por completo la silueta individual)
+          renderCell(2, (c) => {
+            drawTree(c, 92, 252, 172, 224, true);
+            drawTree(c, 162, 252, 164, 198, false);
+          }, "rgba(24, 42, 20, 0.20)");
+
+          // Celda 3: Arboleda ancha de parque lejano con profundidad atmosférica
+          renderCell(3, (c) => {
+            drawTree(c, 154, 252, 186, 212, false);
+            drawTree(c, 84, 252, 162, 184, true);
+          }, "rgba(28, 48, 36, 0.26)");
+
+          const dataUrl = atlasCvs.toDataURL("image/webp", 0.88);
+          const atlasSrc = (dataUrl && dataUrl.indexOf("data:image/webp") === 0)
+            ? dataUrl
+            : atlasCvs.toDataURL("image/png");
+
+          const mgr = new BABYLON.SpriteManager(
+            "scnForestCanopyMgr",
+            atlasSrc,
+            positions.length,
+            { width: cell, height: cell },
+            scene
+          );
+          mgr.isPickable = false;
+          mgr.fogEnabled = true;
+          if (mgr.texture) mgr.texture.anisotropicFilteringLevel = 2;
+          this._spriteMgrs.push(mgr);
+
+          const sectors = trackMgr._sectors || [];
+          for (let i = 0; i < positions.length; i++) {
+            const p = positions[i];
+            const sp = new BABYLON.Sprite("scnForestTree_" + i, mgr);
+            sp.cellIndex = p.cell;
+            sp.position.set(p.x, p.y, p.z);
+            sp.width = p.w * (p.cell >= 2 ? 1.22 : 1.0);
+            sp.height = p.h;
+            sp.invertU = (i % 2 === 1);
+            sp.color = new BABYLON.Color4(p.tint * 0.94, p.tint * 0.98, p.tint * 0.92, 1.0);
+            const sec = sectors[p.sectorIdx];
+            if (sec && Array.isArray(sec.sprites)) {
+              sp.isVisible = !!sec.visible;
+              sec.sprites.push(sp);
+            }
           }
-        };
-
-        drawCanopyTree(0,   1103, 0);
-        drawCanopyTree(128, 2207, 1);
-        drawCanopyTree(256, 3313, 2);
-        drawCanopyTree(384, 4421, 3);
-
-        const dataUrl = atlasCvs.toDataURL("image/png");
-        const mgr = new BABYLON.SpriteManager(
-          "scnForestCanopyMgr",
-          dataUrl,
-          positions.length,
-          { width: 128, height: 128 },
-          scene
-        );
-        mgr.isPickable = false;
-        mgr.fogEnabled = true;
-        if (mgr.texture) mgr.texture.anisotropicFilteringLevel = 2;
-        this._spriteMgrs.push(mgr);
-
-        const sectors = trackMgr._sectors || [];
-        for (let i = 0; i < positions.length; i++) {
-          const p = positions[i];
-          const sp = new BABYLON.Sprite("scnForestTree_" + i, mgr);
-          sp.cellIndex = p.cell;
-          sp.position.set(p.x, p.y, p.z);
-          sp.width = p.w;
-          sp.height = p.h;
-          sp.invertU = (i % 2 === 1);
-          sp.color = new BABYLON.Color4(p.tint * 0.90, p.tint, p.tint * 0.88, 1.0);
-          const sec = sectors[p.sectorIdx];
-          if (sec && Array.isArray(sec.sprites)) {
-            sp.isVisible = !!sec.visible;
-            sec.sprites.push(sp);
-          }
+        } catch (e) {}
+      };
+      img.onerror = () => {
+        if (!img.dataset.fbTried) {
+          img.dataset.fbTried = "1";
+          img.src = "./assets/textures/tree_monza.png";
         }
-      } catch (e) {}
+      };
+      img.src = "./assets/textures/tree_monza.webp";
     }
   }
 

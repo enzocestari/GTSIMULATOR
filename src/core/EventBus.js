@@ -42,5 +42,16 @@
         }
     }
 
+    // Cola serializada global para ImportMeshAsync (evita carreras concurrentes entre GLBs Meshopt/WebGPU)
+    let _glbQueueTail = Promise.resolve();
+    GT.enqueueGlbLoad = function enqueueGlbLoad(taskFn) {
+        const next = _glbQueueTail.then(
+            () => taskFn(),
+            () => taskFn()
+        );
+        _glbQueueTail = next.catch(() => {});
+        return next;
+    };
+
     GT.EventBus = EventBus;
 })(window.GT = window.GT || {});

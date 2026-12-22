@@ -796,17 +796,26 @@
             }
         }
 
-        _refreshMirrorRenderList() {
+        _refreshMirrorRenderList(vehicle) {
             const scene = this.sim && this.sim.scene;
             if (!scene || !this._mirrorRTT) return;
             try {
-                // Evita renderizar mallas del auto propio, sombras de contacto o micro-props dentro del espejo
-                const skipRe = /^(veh|mule|gtContactShadow|gtBrakeGlow|gtFlame|pitAirPuff|pitMech|scnSkid|scnGrid|trkDot)/i;
+                // Excluye mallas del propio auto y micro-props invisibles en 256x96 (reduce ~65% draw calls y compilaciones WebGPU)
+                const skipRe = /^(veh|mule|gtCarContactAO|gtBrakeGroundGlow|gtContactShadow|gtBrakeGlow|gtFlame|gtPuff|pitAirPuff|pitMech|pitGantry|pitHero|pitSignal|pitSigLed|pitLollipop|pitFuel|pitStand|fuelRig|fuelDryBreak|trkPitBox|trkPitEntryArrow|trkBoard|trkCone|trk_racing_dots|trkDot|scnSkid|scnGrid|scnBrake|scnMarshal|scnStartLed|scnFence|scnSponsor|scnStandRail|scnStandUnderRoof|scnStandFascia)/i;
+                const ownCar = new Set();
+                const veh = vehicle || (this.getVehicle ? this.getVehicle() : null);
+                if (veh && veh.chassisNode && typeof veh.chassisNode.getChildMeshes === "function") {
+                    const cm = veh.chassisNode.getChildMeshes(false);
+                    for (let i = 0; i < cm.length; i++) ownCar.add(cm[i]);
+                }
+
                 const list = [];
                 const meshes = scene.meshes || [];
                 for (let i = 0; i < meshes.length; i++) {
                     const m = meshes[i];
                     if (!m || m.isDisposed() || !m.isEnabled() || !m.isVisible) continue;
+                    if (ownCar.has(m)) continue;
+                    if (!m.getTotalVertices || m.getTotalVertices() === 0) continue;
                     const nm = m.name || "";
                     if (skipRe.test(nm)) continue;
                     list.push(m);
@@ -817,50 +826,8 @@
             }
         }
 
-        _setMirrorActive(active) {
-            const scene = this.sim && this.sim.scene;
-            if (!scene || !this._mirrorRTT) return;
-            if (!scene.customRenderTargets) scene.customRenderTargets = [];
-
-            if (active && !this._mirrorInScene) {
-                this._refreshMirrorRenderList();
-                if (scene.customRenderTargets.indexOf(this._mirrorRTT) === -1) {
-                    scene.customRenderTargets.push(this._mirrorRTT);
-                }
-                this._mirrorInScene = true;
-                this._mirrorFrameReady = false;
-                this._mirrorReading = false;
-                this._mirrorBlackCount = 0;
-                this._mirrorListAge = 0;
-            } else if (!active && this._mirrorInScene) {
-                const idx = scene.customRenderTargets.indexOf(this._mirrorRTT);
-                if (idx !== -1) scene.customRenderTargets.splice(idx, 1);
-                this._mirrorInScene = false;
-                this._mirrorFrameReady = false;
-                this._mirrorReading = false;
-            }
-        }
-
-        _updateRearMirror(dt, vehicle, mCfg) {
-            this._mirrorRoadPhase += Math.abs(vehicle && vehicle.speedMs ? vehicle.speedMs : 0) * dt * 0.45;
-            if (!this._mirrorCam || !this._mirrorRTT || !vehicle || !vehicle.chassisNode) return;
-
-            // Activa el RTT 3D 220 ms después de entrar a cabina para evitar cualquier tirón al cambiar de cámara
-            if (!this._mirrorInScene) {
-                this._mirrorDelayTimer = Math.max(0, (this._mirrorDelayTimer || 0) - dt);
-                if (this._mirrorDelayTimer <= 0) {
-                    this._setMirrorActive(true);
-                }
-                return;
-            }
-
-            // Re-sincroniza renderList cada 1.2 s al avanzar entre los 24 sectores de streaming
-            this._mirrorListAge = (this._mirrorListAge || 0) + dt;
-            if (this._mirrorListAge >= 1.2) {
-                this._mirrorListAge = 0;
-                this._refreshMirrorRenderList();
-            }
-
+        _syncMirrorCamera(vehicle, mCfg) {
+            if (!this._mirrorCam || !vehicle || !vehicle.chassisNode) return;
             const node = vehicle.chassisNode;
             const p = node.position;
             const q = node.rotationQuaternion || BABYLON.Quaternion.Identity();
@@ -890,6 +857,115 @@
             this._mirrorCam.upVector.set(this._up.x * 0.25, this._up.y * 0.25 + 0.75, this._up.z * 0.25).normalize();
             this._mirrorCam.setTarget(this._mTarget);
             if (mCfg && mCfg.fov) this._mirrorCam.fov = mCfg.fov;
+        }
+
+        // Pre-compila en la pantalla de carga (93%) los pipelines WebGPU del RTT del espejo -> 0 ms de tirón al entrar a CABINA
+        async warmUpMirrorGpu(vehicle) {
+            const scene = this.sim && this.sim.scene;
+            if (!scene || !this._mirrorRTT || !this._mirrorCam || !vehicle || !vehicle.chassisNode) return;
+            if (this._mirrorWarmed) return;
+            try {
+                const prof = COCKPIT_PROFILES[(vehicle.spec && vehicle.spec.id) || "ferrari_f40"] || COCKPIT_PROFILES.ferrari_f40;
+                this._syncMirrorCamera(vehicle, prof && prof.mirrorEye3D);
+                this._refreshMirrorRenderList(vehicle);
+
+                const prevRate = this._mirrorRTT.refreshRate;
+                this._mirrorRTT.refreshRate = 1;
+                if (!scene.customRenderTargets) scene.customRenderTargets = [];
+                if (scene.customRenderTargets.indexOf(this._mirrorRTT) === -1) {
+                    scene.customRenderTargets.push(this._mirrorRTT);
+                }
+
+                await new Promise((resolve) => {
+                    let frames = 0;
+                    let done = false;
+                    const finish = () => {
+                        if (done) return;
+                        done = true;
+                        clearTimeout(timer);
+                        if (obs && scene.onAfterRenderObservable) {
+                            try { scene.onAfterRenderObservable.remove(obs); } catch (e) {}
+                        }
+                        resolve();
+                    };
+                    const timer = setTimeout(finish, 1800);
+                    const obs = scene.onAfterRenderObservable.add(() => {
+                        frames++;
+                        if (frames >= 2) finish();
+                    });
+                });
+
+                // Pre-calienta el staging buffer de readPixels una vez antes de iniciar la carrera
+                if (typeof this._mirrorRTT.readPixels === "function") {
+                    try {
+                        const engine = this.sim && this.sim.engine;
+                        const isWebGPU = !!(engine && (engine.isWebGPU || (engine.description && /webgpu/i.test(engine.description))));
+                        const p = isWebGPU
+                            ? this._mirrorRTT.readPixels(0, 0, undefined, false)
+                            : this._mirrorRTT.readPixels(0, 0, this._mirrorBuf, false);
+                        if (p && typeof p.then === "function") {
+                            await Promise.race([p.catch(() => null), new Promise((r) => setTimeout(r, 600))]);
+                        }
+                    } catch (e) {}
+                }
+
+                this._mirrorRTT.refreshRate = prevRate || 4;
+                const idx = scene.customRenderTargets.indexOf(this._mirrorRTT);
+                if (idx !== -1) scene.customRenderTargets.splice(idx, 1);
+                this._mirrorInScene = false;
+                this._mirrorFrameReady = false;
+                this._mirrorReading = false;
+                this._mirrorWarmed = true;
+            } catch (e) {
+                this._setMirrorActive(false);
+            }
+        }
+
+        _setMirrorActive(active, vehicle) {
+            const scene = this.sim && this.sim.scene;
+            if (!scene || !this._mirrorRTT) return;
+            if (!scene.customRenderTargets) scene.customRenderTargets = [];
+
+            if (active && !this._mirrorInScene) {
+                this._refreshMirrorRenderList(vehicle);
+                if (scene.customRenderTargets.indexOf(this._mirrorRTT) === -1) {
+                    scene.customRenderTargets.push(this._mirrorRTT);
+                }
+                this._mirrorInScene = true;
+                this._mirrorFrameReady = false;
+                this._mirrorReading = false;
+                this._mirrorBlackCount = 0;
+                this._mirrorListAge = 0;
+            } else if (!active && this._mirrorInScene) {
+                const idx = scene.customRenderTargets.indexOf(this._mirrorRTT);
+                if (idx !== -1) scene.customRenderTargets.splice(idx, 1);
+                this._mirrorInScene = false;
+                this._mirrorFrameReady = false;
+                this._mirrorReading = false;
+            }
+        }
+
+        _updateRearMirror(dt, vehicle, mCfg) {
+            this._mirrorRoadPhase += Math.abs(vehicle && vehicle.speedMs ? vehicle.speedMs : 0) * dt * 0.45;
+            if (!this._mirrorCam || !this._mirrorRTT || !vehicle || !vehicle.chassisNode) return;
+
+            this._syncMirrorCamera(vehicle, mCfg);
+
+            // Activa el RTT 3D tras 1-2 cuadros limpios al entrar a cabina (ya pre-compilado en carga -> 0 ms de tirón)
+            if (!this._mirrorInScene) {
+                this._mirrorDelayTimer = Math.max(0, (this._mirrorDelayTimer || 0) - dt);
+                if (this._mirrorDelayTimer <= 0) {
+                    this._setMirrorActive(true, vehicle);
+                }
+                return;
+            }
+
+            // Re-sincroniza renderList cada 1.4 s al avanzar entre los 24 sectores de streaming
+            this._mirrorListAge = (this._mirrorListAge || 0) + dt;
+            if (this._mirrorListAge >= 1.4) {
+                this._mirrorListAge = 0;
+                this._refreshMirrorRenderList(vehicle);
+            }
 
             const nowMs = performance.now();
             if (this._mirrorReading && (nowMs - this._mirrorReadStartMs) > 1200) {
@@ -1658,7 +1734,7 @@
                 if (this.canvas) this.canvas.style.display = "block";
                 this._setCar3DVisible(vehicle, false);
                 this._setOldGlovesHidden(true);
-                this._mirrorDelayTimer = 0.22;
+                this._mirrorDelayTimer = this._mirrorWarmed ? 0.04 : 0.16;
             }
 
             this._positionCleanRoadCamera(vehicle, prof.eye3D);

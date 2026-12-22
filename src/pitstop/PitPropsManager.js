@@ -1065,7 +1065,8 @@
     async _loadAndInstanceMechanicGLB(scene, gen) {
       if (!MECHANIC_GLB.enabled || !BABYLON.SceneLoader) return;
       try {
-        const res = await BABYLON.SceneLoader.ImportMeshAsync("", MECHANIC_GLB.folder, MECHANIC_GLB.file, scene);
+        const runGlb = GT.enqueueGlbLoad || ((fn) => fn());
+        const res = await runGlb(() => BABYLON.SceneLoader.ImportMeshAsync("", MECHANIC_GLB.folder, MECHANIC_GLB.file, scene));
         if (gen !== this._loadGen || !this._pitRoot || this._pitRoot.isDisposed()) {
           if (res && res.meshes && res.meshes[0]) res.meshes[0].dispose(false, true);
           return;
