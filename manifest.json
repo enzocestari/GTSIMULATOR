@@ -1,0 +1,19 @@
+{
+  "name": "GTsimulation",
+  "short_name": "GTsimulation",
+  "description": "Simulador de carreras GT móvil 3D",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#050810",
+  "theme_color": "#050810",
+  "icons": [
+    {
+      "src": "./assets/textures/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

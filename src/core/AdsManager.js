@@ -164,7 +164,7 @@
                 @media (max-width: 959px) and (min-width: 640px) {
                     .gt-ad-banner-slot.pos-garage {
                         left: auto;
-                        right: max(148px, calc(134px + env(safe-area-inset-right)));
+                        right: max(184px, calc(170px + env(safe-area-inset-right)));
                         transform: none;
                     }
                 }

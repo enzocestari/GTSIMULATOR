@@ -163,7 +163,7 @@
                     gap: 2px;
                     padding-left: 10px;
                     border-left: 3px solid #e11d48;
-                    max-width: min(335px, 41vw);
+                    max-width: min(302px, 36vw);
                 }
                 .gt-g-kicker {
                     font-size: 9px;
@@ -173,7 +173,7 @@
                     text-transform: uppercase;
                 }
                 .gt-g-car-title {
-                    font-size: clamp(14.5px, 2.05vw, 21px);
+                    font-size: clamp(14.5px, 2.0vw, 21px);
                     font-weight: 900;
                     font-style: italic;
                     color: #ffffff;
@@ -184,10 +184,17 @@
                     text-overflow: ellipsis;
                     text-shadow: 0 4px 16px rgba(0, 0, 0, 0.78);
                 }
+                .gt-g-top-actions {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 8px;
+                    pointer-events: auto;
+                    flex-shrink: 0;
+                }
                 .gt-g-opt-btn {
                     pointer-events: auto;
                     height: 34px;
-                    padding: 0 13px;
+                    padding: 0 12px;
                     border-radius: 7px;
                     border: 1px solid rgba(255, 255, 255, 0.20);
                     background: linear-gradient(180deg, rgba(16, 22, 34, 0.88), rgba(8, 12, 20, 0.92));
@@ -211,6 +218,36 @@
                 .gt-g-opt-btn:active {
                     transform: scale(0.96);
                     border-color: rgba(255, 255, 255, 0.45);
+                }
+                .gt-g-fs-btn {
+                    pointer-events: auto;
+                    width: 34px;
+                    height: 34px;
+                    padding: 0;
+                    border-radius: 7px;
+                    border: 1px solid rgba(255, 255, 255, 0.22);
+                    background: linear-gradient(180deg, rgba(16, 22, 34, 0.88), rgba(8, 12, 20, 0.92));
+                    color: #f1f5f9;
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    cursor: pointer;
+                    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+                    touch-action: manipulation;
+                    transition: transform 0.12s ease, border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+                }
+                .gt-g-fs-btn svg {
+                    width: 16px;
+                    height: 16px;
+                }
+                .gt-g-fs-btn:active {
+                    transform: scale(0.94);
+                    border-color: rgba(255, 255, 255, 0.48);
+                }
+                .gt-g-fs-btn.is-fs {
+                    border-color: rgba(56, 189, 248, 0.65);
+                    color: #38bdf8;
+                    background: linear-gradient(180deg, rgba(14, 34, 58, 0.92), rgba(8, 16, 30, 0.95));
                 }
 
                 .gt-g-bottom {
@@ -333,13 +370,23 @@
                         <span class="gt-g-kicker">Garaje</span>
                         <div id="gtGarageCarTitle" class="gt-g-car-title">Ferrari F40</div>
                     </div>
-                    <button type="button" id="gtGarageOptBtn" class="gt-g-opt-btn">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <circle cx="12" cy="12" r="3"/>
-                            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-                        </svg>
-                        <span>Opciones</span>
-                    </button>
+                    <div class="gt-g-top-actions">
+                        <button type="button" id="gtGarageOptBtn" class="gt-g-opt-btn">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="3"/>
+                                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                            </svg>
+                            <span>Opciones</span>
+                        </button>
+                        <button type="button" id="gtGarageFsBtn" class="gt-g-fs-btn gt-fs-toggle" aria-label="Pantalla completa" title="Pantalla completa">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="15 3 21 3 21 9"/>
+                                <polyline points="9 21 3 21 3 15"/>
+                                <line x1="21" y1="3" x2="14" y2="10"/>
+                                <line x1="3" y1="21" x2="10" y2="14"/>
+                            </svg>
+                        </button>
+                    </div>
                 </div>
                 <div class="gt-g-bottom">
                     <div id="gtGarageCarousel" class="gt-g-carousel"></div>
@@ -381,6 +428,19 @@
                 this._syncOptionsModal();
                 this._optModalEl.classList.remove("hidden");
             });
+
+            const fsBtn = el.querySelector("#gtGarageFsBtn");
+            if (fsBtn) {
+                fsBtn.addEventListener("click", () => {
+                    if (this.onUiClick) this.onUiClick();
+                    if (typeof GT.toggleFullscreen === "function") {
+                        GT.toggleFullscreen();
+                    }
+                });
+                if (typeof GT.syncFullscreenButtons === "function") {
+                    GT.syncFullscreenButtons();
+                }
+            }
 
             modal.querySelector("#gtGOptCloseX").addEventListener("click", closeOptModal);
             modal.querySelector("#gtGOptCloseBtn").addEventListener("click", closeOptModal);

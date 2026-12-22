@@ -3,7 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="GTsimulation">
+    <meta name="theme-color" content="#050810">
     <title>GTsimulation</title>
+    <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/textures/apple-touch-icon.png">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1324'/%3E%3Cpath d='M12 42 L24 22 L52 22 L44 30 L28 30 L22 42 Z' fill='%23e11d48'/%3E%3Ccircle cx='46' cy='40' r='7' fill='%23facc15'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="css/core.css">
     <link rel="stylesheet" href="css/hud.css">
@@ -161,6 +168,11 @@
             font-weight: 800;
             letter-spacing: 0.5px;
         }
+        .gt-ts-topbar-right {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
         .gt-ts-mode-switch {
             display: inline-flex;
             padding: 3px;
@@ -168,6 +180,97 @@
             background: rgba(15, 23, 42, 0.85);
             border: 1px solid rgba(255, 255, 255, 0.16);
             gap: 4px;
+        }
+        .gt-fs-btn {
+            pointer-events: auto;
+            width: 34px;
+            height: 34px;
+            padding: 0;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            background: linear-gradient(180deg, rgba(16, 24, 38, 0.90), rgba(8, 12, 22, 0.94));
+            color: #f1f5f9;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            flex-shrink: 0;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+            touch-action: manipulation;
+            transition: transform 0.12s ease, border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+        }
+        .gt-fs-btn svg {
+            width: 16px;
+            height: 16px;
+        }
+        .gt-fs-btn:active {
+            transform: scale(0.93);
+            border-color: rgba(255, 255, 255, 0.50);
+        }
+        .gt-fs-btn.is-fs {
+            border-color: rgba(56, 189, 248, 0.68);
+            color: #38bdf8;
+            background: linear-gradient(180deg, rgba(14, 34, 58, 0.94), rgba(8, 16, 30, 0.96));
+        }
+        .gt-fs-btn.hud-fs {
+            width: 30px;
+            height: 30px;
+            border-radius: 7px;
+            background: rgba(6, 12, 24, 0.78);
+        }
+        .gt-fs-btn.hud-fs svg {
+            width: 14px;
+            height: 14px;
+        }
+        .hud-right-top-row {
+            display: flex;
+            align-items: flex-start;
+            gap: 6px;
+            pointer-events: none;
+        }
+        .gt-ios-fs-desc {
+            font-size: 12px;
+            line-height: 1.42;
+            color: #cbd5e1;
+            margin: 0 0 10px;
+        }
+        .gt-ios-fs-steps {
+            list-style: none;
+            margin: 0 0 10px;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+        }
+        .gt-ios-fs-steps li {
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+            padding: 7px 9px;
+            border-radius: 8px;
+            background: rgba(15, 23, 42, 0.72);
+            border: 1px solid rgba(255, 255, 255, 0.10);
+            font-size: 11.5px;
+            line-height: 1.35;
+            color: #f1f5f9;
+        }
+        .gt-ios-fs-num {
+            flex: 0 0 20px;
+            height: 20px;
+            border-radius: 999px;
+            background: #e11d48;
+            color: #ffffff;
+            font-size: 11px;
+            font-weight: 900;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .gt-ios-fs-tip {
+            font-size: 10.5px;
+            line-height: 1.35;
+            color: #94a3b8;
+            margin: 0;
         }
         .gt-mode-btn {
             height: 28px;
@@ -1312,9 +1415,19 @@
                     <div class="gt-ts-header">Selección de Circuito</div>
                     <div id="tsSelectedCarBadge" class="gt-ts-car-badge">🏎️ Ferrari F40 '87</div>
                 </div>
-                <div class="gt-ts-mode-switch" role="tablist" aria-label="Tipo de juego">
-                    <button type="button" id="btnModeTimeTrial" class="gt-mode-btn active tt">⏱️ 1 · CONTRA RELOJ</button>
-                    <button type="button" id="btnModeVsAi" class="gt-mode-btn">⚔️ 2 · JUGADOR VS IA</button>
+                <div class="gt-ts-topbar-right">
+                    <div class="gt-ts-mode-switch" role="tablist" aria-label="Tipo de juego">
+                        <button type="button" id="btnModeTimeTrial" class="gt-mode-btn active tt">⏱️ 1 · CONTRA RELOJ</button>
+                        <button type="button" id="btnModeVsAi" class="gt-mode-btn">⚔️ 2 · JUGADOR VS IA</button>
+                    </div>
+                    <button type="button" id="btnTsFullscreen" class="gt-fs-btn gt-fs-toggle" aria-label="Pantalla completa" title="Pantalla completa">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="15 3 21 3 21 9"/>
+                            <polyline points="9 21 3 21 3 15"/>
+                            <line x1="21" y1="3" x2="14" y2="10"/>
+                            <line x1="3" y1="21" x2="10" y2="14"/>
+                        </svg>
+                    </button>
                 </div>
             </div>
 
@@ -1405,25 +1518,35 @@
                 </div>
             </div>
 
-            <!-- Arriba a la derecha: Velocímetro -> Nafta/Gomas -->
+            <!-- Arriba a la derecha: Velocímetro + Pantalla Completa -> Nafta/Gomas -->
             <div class="hud-right-clean">
-                <div id="hudSpeedBox" class="hud-speed-right">
-                    <div id="rpmLeds" class="hud-rpm-leds">
-                        <span></span><span></span><span></span><span></span>
-                        <span></span><span></span><span></span><span></span>
-                        <span></span><span></span><span></span><span></span>
+                <div class="hud-right-top-row">
+                    <div id="hudSpeedBox" class="hud-speed-right">
+                        <div id="rpmLeds" class="hud-rpm-leds">
+                            <span></span><span></span><span></span><span></span>
+                            <span></span><span></span><span></span><span></span>
+                            <span></span><span></span><span></span><span></span>
+                        </div>
+                        <div class="hud-rpm-track"><div id="rpmBarEl" class="hud-rpm-fill"></div></div>
+                        <div class="hud-speed-main">
+                            <div class="gear-box" id="gearEl">1</div>
+                            <div class="kmh-val" id="kmhEl">0</div>
+                            <div class="kmh-unit">KM/H</div>
+                        </div>
+                        <div class="hud-assist-pills">
+                            <span id="indAbs" class="hud-pill">ABS</span>
+                            <span id="indTcs" class="hud-pill">TCS</span>
+                            <span id="indEsc" class="hud-pill">ESC</span>
+                        </div>
                     </div>
-                    <div class="hud-rpm-track"><div id="rpmBarEl" class="hud-rpm-fill"></div></div>
-                    <div class="hud-speed-main">
-                        <div class="gear-box" id="gearEl">1</div>
-                        <div class="kmh-val" id="kmhEl">0</div>
-                        <div class="kmh-unit">KM/H</div>
-                    </div>
-                    <div class="hud-assist-pills">
-                        <span id="indAbs" class="hud-pill">ABS</span>
-                        <span id="indTcs" class="hud-pill">TCS</span>
-                        <span id="indEsc" class="hud-pill">ESC</span>
-                    </div>
+                    <button type="button" id="btnHudFullscreen" class="gt-fs-btn hud-fs gt-fs-toggle" aria-label="Pantalla completa" title="Pantalla completa">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="15 3 21 3 21 9"/>
+                            <polyline points="9 21 3 21 3 15"/>
+                            <line x1="21" y1="3" x2="14" y2="10"/>
+                            <line x1="3" y1="21" x2="10" y2="14"/>
+                        </svg>
+                    </button>
                 </div>
 
                 <!-- Estado compacto de Combustible y Neumáticos Pirton (S/M/H) -->
@@ -1718,6 +1841,26 @@
                     <div class="pedal-ticks"><span></span><span></span><span></span></div>
                     <div class="pedal-meta"><span id="gasPctEl" class="pedal-pct">0%</span><span class="pedal-lbl">GAS</span></div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Guía Pantalla Completa para iPhone (cuando iOS bloquea requestFullscreen en Safari/Chrome) -->
+    <div id="gtIosFsModal" class="gt-modal-backdrop hidden">
+        <div class="gt-modal-card">
+            <div class="gt-modal-title">
+                <span>📱 Pantalla Completa en iPhone</span>
+                <button type="button" id="gtIosFsCloseX" class="gt-close-x" aria-label="Cerrar">✕</button>
+            </div>
+            <p class="gt-ios-fs-desc">Apple bloquea el botón automático de pantalla completa dentro del navegador en iPhone. Para jugarlo 100% pantalla completa sin barras:</p>
+            <ol class="gt-ios-fs-steps">
+                <li><span class="gt-ios-fs-num">1</span><span>Abrí el link en <strong>Safari</strong> (si entraste desde WhatsApp, tocá el ícono de Safari abajo a la derecha).</span></li>
+                <li><span class="gt-ios-fs-num">2</span><span>Tocá el botón <strong>Compartir (⬆️)</strong> y elegí <strong>“Agregar a inicio”</strong>.</span></li>
+                <li><span class="gt-ios-fs-num">3</span><span>Abrí el ícono <strong>GTsimulation</strong> desde tu pantalla de inicio y girá el iPhone en horizontal.</span></li>
+            </ol>
+            <p class="gt-ios-fs-tip">Tip rápido en Safari: también podés tocar el menú de la barra de direcciones y elegir <strong>“Ocultar barra de herramientas”</strong>.</p>
+            <div class="gt-modal-footer">
+                <button type="button" id="gtIosFsCloseBtn" class="gt-btn-primary">Entendido</button>
             </div>
         </div>
     </div>

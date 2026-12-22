@@ -102,6 +102,47 @@
         return "#ef4444";
     }
 
+    const FS_ICON_ENTER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
+    const FS_ICON_EXIT  = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
+
+    function isStandaloneApp() {
+        try {
+            if (window.navigator && window.navigator.standalone === true) return true;
+            if (window.matchMedia && (
+                window.matchMedia("(display-mode: fullscreen)").matches ||
+                window.matchMedia("(display-mode: standalone)").matches
+            )) return true;
+        } catch (e) {}
+        return false;
+    }
+
+    function isFullscreenActive() {
+        return !!(
+            document.fullscreenElement ||
+            document.webkitFullscreenElement ||
+            document.mozFullScreenElement ||
+            document.msFullscreenElement ||
+            isStandaloneApp()
+        );
+    }
+
+    function syncFullscreenButtons() {
+        const active = isFullscreenActive();
+        const btns = document.querySelectorAll(".gt-fs-toggle");
+        btns.forEach((b) => {
+            b.classList.toggle("is-fs", active);
+            b.innerHTML = active ? FS_ICON_EXIT : FS_ICON_ENTER;
+            const lbl = active ? "Salir de pantalla completa" : "Pantalla completa";
+            b.setAttribute("aria-label", lbl);
+            b.setAttribute("title", lbl);
+        });
+    }
+
+    function openIosFullscreenGuide() {
+        const modal = document.getElementById("gtIosFsModal");
+        if (modal) modal.classList.remove("hidden");
+    }
+
     function requestFullscreenSync() {
         try {
             const el = document.documentElement;
@@ -121,6 +162,59 @@
             }
         } catch (e) {}
     }
+
+    async function toggleFullscreen() {
+        const nativeFsEl = document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement;
+        if (nativeFsEl) {
+            try {
+                if (document.exitFullscreen) await document.exitFullscreen();
+                else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+            } catch (e) {}
+            syncFullscreenButtons();
+            return;
+        }
+
+        // Si ya está abierto como app de pantalla de inicio (iPhone / Android PWA)
+        if (isStandaloneApp()) {
+            syncFullscreenButtons();
+            return;
+        }
+
+        const el = document.documentElement;
+        const canNativeFs = !!(el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen);
+        if (canNativeFs) {
+            try {
+                if (el.requestFullscreen) {
+                    await el.requestFullscreen({ navigationUI: "hide" });
+                } else if (el.webkitRequestFullscreen) {
+                    el.webkitRequestFullscreen();
+                } else if (el.mozRequestFullScreen) {
+                    el.mozRequestFullScreen();
+                } else if (el.msRequestFullscreen) {
+                    el.msRequestFullscreen();
+                }
+                try {
+                    if (screen.orientation && screen.orientation.lock) {
+                        const p2 = screen.orientation.lock("landscape");
+                        if (p2 && typeof p2.catch === "function") p2.catch(() => {});
+                    }
+                } catch (e) {}
+                setTimeout(syncFullscreenButtons, 120);
+                return;
+            } catch (e) {
+                // Si el navegador bloqueó el Fullscreen API (ej. iOS/WebView), caer a la guía iPhone
+            }
+        }
+
+        // Fallback iPhone (iOS Safari/Chrome/WhatsApp): Apple bloquea requestFullscreen en iPhone
+        try { window.scrollTo(0, 1); } catch (e) {}
+        openIosFullscreenGuide();
+    }
+
+    GT.isFullscreenActive = isFullscreenActive;
+    GT.syncFullscreenButtons = syncFullscreenButtons;
+    GT.openIosFullscreenGuide = openIosFullscreenGuide;
+    GT.toggleFullscreen = toggleFullscreen;
 
     function installVibrationGuard(state) {
         if (!navigator || typeof navigator.vibrate !== "function") return;
@@ -1575,6 +1669,7 @@
             };
 
             const onViewportEvent = () => {
+                syncFullscreenButtons();
                 if (sim.running && sim.graphics && typeof sim.graphics.syncCanvasSize === "function") {
                     sim.graphics.syncCanvasSize(false);
                 }
@@ -1583,6 +1678,34 @@
             window.addEventListener("orientationchange", () => setTimeout(onViewportEvent, 160), { passive: true });
             document.addEventListener("fullscreenchange", () => setTimeout(onViewportEvent, 140));
             document.addEventListener("webkitfullscreenchange", () => setTimeout(onViewportEvent, 140));
+
+            // Botones globales de Pantalla Completa (arriba a la derecha en Garaje, Selector y Pista) + guía iPhone
+            const bindFsBtn = (id) => {
+                const btn = document.getElementById(id);
+                if (!btn) return;
+                btn.addEventListener("click", () => {
+                    if (audio && typeof audio.playUiClick === "function") audio.playUiClick();
+                    toggleFullscreen();
+                });
+            };
+            bindFsBtn("btnTsFullscreen");
+            bindFsBtn("btnHudFullscreen");
+
+            const iosFsModal = document.getElementById("gtIosFsModal");
+            const closeIosFsModal = () => {
+                if (audio && typeof audio.playUiClick === "function") audio.playUiClick();
+                if (iosFsModal) iosFsModal.classList.add("hidden");
+            };
+            const iosFsCloseX = document.getElementById("gtIosFsCloseX");
+            const iosFsCloseBtn = document.getElementById("gtIosFsCloseBtn");
+            if (iosFsCloseX) iosFsCloseX.addEventListener("click", closeIosFsModal);
+            if (iosFsCloseBtn) iosFsCloseBtn.addEventListener("click", closeIosFsModal);
+            if (iosFsModal) {
+                iosFsModal.addEventListener("click", (ev) => {
+                    if (ev.target === iosFsModal) closeIosFsModal();
+                });
+            }
+            syncFullscreenButtons();
 
             async function launchRaceOnTrack() {
                 if (isLoadingRace) return;
