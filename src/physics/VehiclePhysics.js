@@ -1425,7 +1425,10 @@
             if (throttle < this._prevThrottle - 0.04 || brake > 0.04) {
                 this._upshiftInhibitTimer = 0.35;
             }
-            if (this._prevThrottle > 0.55 && throttle < 0.08 && this.rpm > 4800 && this._backfireCooldown <= 0 && !this.pitLimiterActive) {
+            const engSpecEarly = this.spec.engine;
+            const rpmSpanEarly = Math.max(2000, (engSpecEarly.redlineRpm || 7600) - (engSpecEarly.idleRpm || 1150));
+            const backfireMinRpm = (engSpecEarly.idleRpm || 1150) + rpmSpanEarly * 0.55;
+            if (this._prevThrottle > 0.55 && throttle < 0.08 && this.rpm > backfireMinRpm && this._backfireCooldown <= 0 && !this.pitLimiterActive) {
                 this._backfireCooldown = 0.32;
                 this.ctx.bus.emit("vehicle:backfire", { intensity: 0.72 });
             }
@@ -1485,7 +1488,7 @@
                     ? Math.min(4600, minUpRpm + 250)
                     : (minUpRpm + (maxUpRpm - minUpRpm) * Math.pow(effectiveThrottle, 0.72));
 
-                const allowSpinUpshift = !powerBrakeActive && (this.gear === 1 && this._limiterHoldTimer >= 0.45 && absSpeed > 4.5);
+                const allowSpinUpshift = !powerBrakeActive && (this.gear === 1 && this._limiterHoldTimer >= 0.45 && absSpeed > 4.5 && groundRpm >= loadUpRpm * 0.64);
                 const excessiveWheelspin = (avgDrivenSlip > 0.18 && groundRpm < loadUpRpm - 450) && !allowSpinUpshift;
 
                 const canUpshift = !powerBrakeActive
@@ -1510,10 +1513,12 @@
                     const blockFirstGearCoast = blockPitFirstGear
                         || (this.gear === 2 && this.speedKmh > 68 && effectiveBrake < 0.35 && effectiveThrottle < 0.50);
 
+                    const kickLowerMax = Math.round((engSpec.redlineRpm || 7750) * 0.80);
+                    const kickCurMax   = Math.round((engSpec.redlineRpm || 7750) * 0.62);
                     const wantNormalDown = !blockFirstGearCoast && (groundRpm <= dynamicDownRpm);
                     const wantBrakeDown  = !blockFirstGearCoast && (effectiveBrake > 0.22 && lowerGearRpm <= maxBrakeLandRpm);
                     const wantKickdown   = !this.pitAutopilotActive && !this.pitLimiterActive
-                        && effectiveThrottle > 0.78 && effectiveBrake < 0.05 && lowerGearRpm < 6150 && groundRpm < 4700 && avgDrivenSlip < 0.15;
+                        && effectiveThrottle > 0.78 && effectiveBrake < 0.05 && lowerGearRpm < kickLowerMax && groundRpm < kickCurMax && avgDrivenSlip < 0.15;
 
                     if (lowerGearRpm < safeOverrevCeiling && (wantNormalDown || wantBrakeDown || wantKickdown)) {
                         this._engageShift(this.gear - 1, -1, effectiveBrake > 0.22);
@@ -1534,8 +1539,10 @@
 
             const clutchSlip = powerBrakeActive
                 ? clamp(0.85 - absSpeed / 22.0, 0.35, 0.95)
-                : clamp(1.0 - absSpeed / 6.5, 0.0, 1.0);
-            const launchRpm = engSpec.idleRpm + (this.fuelEmpty ? 0 : effectiveThrottle * (powerBrakeActive ? 4800.0 : 2800.0) * clutchSlip);
+                : clamp(1.0 - absSpeed / 7.5, 0.0, 1.0);
+            const rpmSpan = Math.max(3000, engSpec.redlineRpm - engSpec.idleRpm);
+            const launchSlipGain = powerBrakeActive ? (rpmSpan * 0.72) : (rpmSpan * 0.44);
+            const launchRpm = engSpec.idleRpm + (this.fuelEmpty ? 0 : effectiveThrottle * launchSlipGain * clutchSlip);
 
             if (this.shiftTimer > 0) {
                 const syncRate = this.shiftDir < 0 ? 30.0 : 20.0;
@@ -1614,7 +1621,10 @@
                 } else if (this.rpm < engSpec.revLimiterRpm - 35) {
                     const baseT = this._sampleEngineTorque(this.rpm);
                     const boostMult = 1.0 + (this.boostBar / Math.max(0.1, turbo.maxBoostBar)) * (turbo.boostTorqueGain || 0);
-                    engineTorqueNm = effectiveThrottle * fuelDeliveryMult * baseT * boostMult * this.shiftTorqueBlend;
+                    const f1LaunchMult = (engSpec.f1LaunchMap && this.gear === 1 && !powerBrakeActive)
+                        ? clamp(0.62 + (absSpeed / 24.0) * 0.38, 0.62, 1.0)
+                        : 1.0;
+                    engineTorqueNm = effectiveThrottle * fuelDeliveryMult * baseT * boostMult * f1LaunchMult * this.shiftTorqueBlend;
                 }
                 if ((effectiveThrottle < 0.04 || this.fuelEmpty) && absSpeed > 1.2) {
                     const dirSign = Math.sign(this.vLong || gearRatio) * Math.sign(gearRatio);
@@ -1814,11 +1824,14 @@
             this.kerbSausage = anySausage;
             this.surface = offroadWheels >= 3 ? "offroad" : (this.onKerb ? "kerb" : "asphalt");
 
-            // 5. Aerodinámica y transferencia de pesos (Zero-GC con `_fzBaseArr`)
+            // 5. Aerodinámica, Efecto Suelo Venturi (F1) y transferencia de pesos (Zero-GC con `_fzBaseArr`)
             const aero = this.spec.aero;
             const qDyn = 0.5 * 1.225 * this.vLong * absSpeed;
-            const dfFront = Math.abs(qDyn) * aero.downforceFrontCoeff * aero.frontalAreaM2;
-            const dfRear  = Math.abs(qDyn) * aero.downforceRearCoeff  * aero.frontalAreaM2;
+            const floorSeal = aero.groundEffectFloor
+                ? clamp(1.0 - offroadWheels * 0.14 - Math.min(0.42, this._hopHeight * 4.2), 0.42, 1.0)
+                : 1.0;
+            const dfFront = Math.abs(qDyn) * aero.downforceFrontCoeff * aero.frontalAreaM2 * floorSeal;
+            const dfRear  = Math.abs(qDyn) * aero.downforceRearCoeff  * aero.frontalAreaM2 * floorSeal;
             const dragForce = -qDyn * aero.dragCoeff * aero.frontalAreaM2;
 
             const wFrontFrac = this.spec.chassis.weightDistributionFront || 0.42;

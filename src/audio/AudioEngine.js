@@ -82,11 +82,20 @@
             this.pitLimiterFilter = null;
             this.duckGain = null;
 
-            // Motor por samples (.wav F40) + sintetizador multi-perfil (V8/V12/I4)
+            // Motor por samples (.ogg F40 y .ogg F1 V10 4 bandas) + sintetizador multi-perfil (V8/V12/I4)
             this.usingSamples = false;
             this.sampleNodes = [];
             this.sampleFilter = null;
             this.sampleMaster = null;
+
+            this.usingF1Samples = false;
+            this.f1SampleNodes = [];
+            this.f1SampleFilter = null;
+            this.f1ExhaustPeak = null;
+            this.f1SampleMaster = null;
+
+            this.aeroWindFilter = null;
+            this.aeroWindGain = null;
 
             this.synthBus = null;
             this.oscMain = null;
@@ -138,11 +147,12 @@
             this.aiGain = null;
             this.aiPanner = null;
 
-            // Estado Zero-GC para limitador discreto 14-18 Hz y música de menú
+            // Estado Zero-GC para limitador discreto 14-18 Hz, corte F1 V10 y música de menú
             this._noiseBuf = null;
             this._pitCutTimer = 0;
             this._pitCutOpen = true;
             this._pitPopCooldown = 0;
+            this._f1LimPhase = 0;
             this._duckLevel = 1.0;
 
             this._musicTimer = null;
@@ -177,7 +187,13 @@
                             this.playBlowOff(clamp((veh.boostBar || 0.4) / 1.1, 0.3, 1.0));
                         }
                     } else if (ev && ev.dir < 0) {
-                        if (!(veh && veh.pitLimiterActive)) this.playBackfire(0.68);
+                        if (!(veh && veh.pitLimiterActive)) {
+                            if (this.engineProfile === "gt_f1_apex") {
+                                this.playF1DownshiftBlip(veh ? veh.rpm : 13000);
+                            } else {
+                                this.playBackfire(0.68);
+                            }
+                        }
                     }
                 });
 
@@ -217,11 +233,15 @@
             if (!this.unlocked || !this.ac) return;
 
             const useF40Samples = (this.engineProfile === "ferrari_f40") && this.usingSamples && this.sampleNodes.length > 0;
+            const useF1Samples  = (this.engineProfile === "gt_f1_apex") && this.usingF1Samples && this.f1SampleNodes.length > 0;
             if (this.sampleMaster) {
                 this._safeSet(this.sampleMaster.gain, useF40Samples ? 0.68 : 0.0, 0.08);
             }
+            if (this.f1SampleMaster) {
+                this._safeSet(this.f1SampleMaster.gain, useF1Samples ? 0.82 : 0.0, 0.08);
+            }
             if (this.synthBus) {
-                this._safeSet(this.synthBus.gain, useF40Samples ? 0.0 : 0.22, 0.08);
+                this._safeSet(this.synthBus.gain, (useF40Samples || useF1Samples) ? 0.0 : 0.22, 0.08);
             }
         }
 
@@ -372,6 +392,22 @@
                 this._initRivalAudio();
                 this._initMenuPianoReverb();
                 this._tryLoadRealSamples();
+                this._tryLoadF1Samples();
+
+                // Viento aerodinámico de alta velocidad (F1 y GT > 150 km/h)
+                const windSrc = ac.createBufferSource();
+                windSrc.buffer = this._noiseBuf;
+                windSrc.loop = true;
+                this.aeroWindFilter = ac.createBiquadFilter();
+                this.aeroWindFilter.type = "bandpass";
+                this.aeroWindFilter.frequency.value = 520;
+                this.aeroWindFilter.Q.value = 0.75;
+                this.aeroWindGain = ac.createGain();
+                this.aeroWindGain.gain.value = 0.0;
+                windSrc.connect(this.aeroWindFilter);
+                this.aeroWindFilter.connect(this.aeroWindGain);
+                this.aeroWindGain.connect(this.effectsBus);
+                windSrc.start();
 
                 this.unlocked = true;
                 this._refreshBusGains();
@@ -789,6 +825,108 @@
             } catch (e) {}
         }
 
+        async _tryLoadF1Samples() {
+            const bands = [
+                { url: "./assets/sounds/f1_v10_idle.ogg", refRpm: 4500,  lo: 2800,  peak: 4600,  hi: 9600  },
+                { url: "./assets/sounds/f1_v10_low.ogg",  refRpm: 8800,  lo: 5800,  peak: 8900,  hi: 14200 },
+                { url: "./assets/sounds/f1_v10_mid.ogg",  refRpm: 13400, lo: 10200, peak: 13500, hi: 17800 },
+                { url: "./assets/sounds/f1_v10_high.ogg", refRpm: 17600, lo: 14400, peak: 17800, hi: 22500 }
+            ];
+
+            try {
+                const decoded = [];
+                for (const b of bands) {
+                    const resp = await fetch(b.url);
+                    if (!resp.ok) return;
+                    const buf = await resp.arrayBuffer();
+                    const rawBuf = await this.ac.decodeAudioData(buf);
+                    if (!rawBuf) return;
+                    const smoothBuf = makeSeamlessLoopBuffer(this.ac, rawBuf, 0.045);
+                    decoded.push({ ...b, buffer: smoothBuf });
+                }
+
+                this.f1SampleFilter = this.ac.createBiquadFilter();
+                this.f1SampleFilter.type = "lowpass";
+                this.f1SampleFilter.frequency.value = 3400;
+                this.f1SampleFilter.Q.value = 0.85;
+
+                this.f1ExhaustPeak = this.ac.createBiquadFilter();
+                this.f1ExhaustPeak.type = "peaking";
+                this.f1ExhaustPeak.frequency.value = 1850;
+                this.f1ExhaustPeak.Q.value = 1.65;
+                this.f1ExhaustPeak.gain.value = 4.2;
+
+                this.f1SampleMaster = this.ac.createGain();
+                this.f1SampleMaster.gain.value = (this.engineProfile === "gt_f1_apex") ? 0.82 : 0.0;
+
+                this.f1SampleFilter.connect(this.f1ExhaustPeak);
+                this.f1ExhaustPeak.connect(this.f1SampleMaster);
+                this.f1SampleMaster.connect(this.engineBus);
+
+                this.f1SampleNodes = decoded.map((b) => {
+                    const src = this.ac.createBufferSource();
+                    src.buffer = b.buffer;
+                    src.loop = true;
+                    const g = this.ac.createGain();
+                    g.gain.value = 0.0;
+                    src.connect(g);
+                    g.connect(this.f1SampleFilter);
+                    src.start();
+                    return { src, gain: g, refRpm: b.refRpm, lo: b.lo, peak: b.peak, hi: b.hi };
+                });
+
+                this.usingF1Samples = true;
+                this.setEngineProfile(this.engineProfile);
+            } catch (e) {}
+        }
+
+        playF1DownshiftBlip(rpm = 13500) {
+            if (!this._canPlayFx() || !this.engineBus) return;
+            try {
+                const now = this.ac.currentTime;
+                const baseHz = clamp((rpm / 12.0) * 1.14, 340, 1480);
+
+                // Ladrido metálico corto de rev-match V10 (65 ms) + golpe seco de escape de titanio
+                const osc = this.ac.createOscillator();
+                osc.type = "sawtooth";
+                osc.frequency.setValueAtTime(baseHz * 0.84, now);
+                osc.frequency.exponentialRampToValueAtTime(baseHz * 1.18, now + 0.032);
+                osc.frequency.exponentialRampToValueAtTime(baseHz * 0.92, now + 0.095);
+
+                const bp = this.ac.createBiquadFilter();
+                bp.type = "bandpass";
+                bp.frequency.setValueAtTime(clamp(baseHz * 1.65, 650, 3200), now);
+                bp.Q.value = 1.9;
+
+                const g = this.ac.createGain();
+                g.gain.setValueAtTime(0.0001, now);
+                g.gain.linearRampToValueAtTime(0.18, now + 0.012);
+                g.gain.exponentialRampToValueAtTime(0.0008, now + 0.105);
+
+                osc.connect(bp);
+                bp.connect(g);
+                g.connect(this.engineBus);
+                osc.start(now);
+                osc.stop(now + 0.115);
+
+                // Micro-estallido seco en admisión/escape
+                const nSrc = this.ac.createBufferSource();
+                nSrc.buffer = this._noiseBuf;
+                const nBp = this.ac.createBiquadFilter();
+                nBp.type = "bandpass";
+                nBp.frequency.setValueAtTime(920, now);
+                nBp.Q.value = 1.4;
+                const ng = this.ac.createGain();
+                ng.gain.setValueAtTime(0.0001, now);
+                ng.gain.linearRampToValueAtTime(0.15, now + 0.008);
+                ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
+                nSrc.connect(nBp);
+                nBp.connect(ng);
+                ng.connect(this.effectsBus);
+                nSrc.start(now, Math.random() * 1.4, 0.085);
+            } catch (e) {}
+        }
+
         _safeSet(param, val, tc = 0.04) {
             if (!param || !this.ac || !Number.isFinite(val)) return;
             try { param.setTargetAtTime(val, this.ac.currentTime, tc); } catch (e) {}
@@ -1119,15 +1257,19 @@
             if (!this.raceAudioActive) return;
 
             const input = this.ctx.input || { throttle: 0 };
-            const rpm = Number.isFinite(veh.rpm) ? clamp(veh.rpm, 850, 9600) : 1200;
+            const maxEngineRpm = (veh.spec && veh.spec.engine && veh.spec.engine.revLimiterRpm)
+                ? Math.max(9600, veh.spec.engine.revLimiterRpm + 500)
+                : 9600;
+            const rpm = Number.isFinite(veh.rpm) ? clamp(veh.rpm, 850, maxEngineRpm) : 1200;
             const thr = Number.isFinite(input.throttle) ? clamp(input.throttle, 0, 1) : 0;
             const effThr = veh.pitAutopilotActive ? (veh.speedKmh > 6 ? 0.30 : 0.12) : thr;
             const boost = Number.isFinite(veh.boostBar) ? clamp(veh.boostBar, 0, 1.8) : 0;
             const absMs = Math.abs(veh.speedMs || 0);
             const kmh = veh.speedKmh || 0;
 
-            // 1. Motor (Samples F40 sin costura o Sintetizador Multi-Perfil V8/V12/I4)
+            // 1. Motor (Samples F40 sin costura, Samples F1 V10 4 bandas, o Sintetizador Multi-Perfil V8/V12/I4)
             const useF40Samples = (this.engineProfile === "ferrari_f40") && this.usingSamples && this.sampleNodes.length > 0;
+            const useF1Samples  = (this.engineProfile === "gt_f1_apex") && this.usingF1Samples && this.f1SampleNodes.length > 0;
             if (useF40Samples) {
                 for (let i = 0; i < this.sampleNodes.length; i++) {
                     const b = this.sampleNodes[i];
@@ -1141,6 +1283,32 @@
                     this._safeSet(b.gain.gain, w * (0.42 + effThr * 0.48), 0.04);
                 }
                 this._safeSet(this.sampleFilter.frequency, 1050 + effThr * 4600 + (rpm / 8000) * 1750, 0.05);
+            } else if (useF1Samples) {
+                const rpmFrac = clamp((rpm - 4000) / 14800, 0.0, 1.05);
+                // Corte de encendido rápido y agresivo de F1 V10 (~26 Hz) al tocar el limitador a 18.800 RPM
+                let limGate = 1.0;
+                const f1LimRpm = (veh.spec && veh.spec.engine && veh.spec.engine.revLimiterRpm) || 19000;
+                if (rpm >= f1LimRpm - 180 && effThr > 0.35 && !veh.pitLimiterCutting) {
+                    this._f1LimPhase += d * 165.0;
+                    limGate = Math.sin(this._f1LimPhase) > -0.15 ? 1.0 : 0.28;
+                }
+                for (let i = 0; i < this.f1SampleNodes.length; i++) {
+                    const b = this.f1SampleNodes[i];
+                    const rate = clamp(rpm / b.refRpm, 0.55, 1.55);
+                    this._safeSet(b.src.playbackRate, rate, 0.022);
+
+                    let w = 0;
+                    if (rpm >= b.lo && rpm <= b.peak) w = (rpm - b.lo) / Math.max(1, b.peak - b.lo);
+                    else if (rpm > b.peak && rpm <= b.hi) w = 1 - (rpm - b.peak) / Math.max(1, b.hi - b.peak);
+                    w = Math.sqrt(clamp(w, 0, 1));
+                    // Dinámica carga/descarga: al soltar gas baja el volumen y cierra filtro (retención ronca)
+                    this._safeSet(b.gain.gain, w * (0.36 + effThr * 0.56) * limGate, 0.028);
+                }
+                this._safeSet(this.f1SampleFilter.frequency, 1450 + effThr * 5200 + rpmFrac * 3400, 0.035);
+                if (this.f1ExhaustPeak) {
+                    this._safeSet(this.f1ExhaustPeak.frequency, 920 + rpmFrac * 2450, 0.04);
+                    this._safeSet(this.f1ExhaustPeak.gain, 2.8 + effThr * 3.4, 0.04);
+                }
             } else if (this.oscMain) {
                 let div = 15.0;
                 let pulseMult = 0.75;
@@ -1149,7 +1317,6 @@
                 let rpmRef = 8500;
                 let filterBright = 1.0;
                 if (this.engineProfile === "gt_f1_apex") {
-                    // Motor 3.0L V10 Fórmula 1 (5 explosiones por revolución -> RPM/12 = 1.540 Hz a 18.500 RPM!)
                     div = 12.0; pulseMult = 1.5; resHz = 420; maxFiringHz = 1680; rpmRef = 18500; filterBright = 1.55;
                 } else if (this.engineProfile === "onoki_gt_v12_r01") {
                     div = 10.0; pulseMult = 1.5; resHz = 310;
@@ -1167,6 +1334,14 @@
                 this._safeSet(this.exhaustRes.frequency, resHz + rpmFrac * (this.engineProfile === "gt_f1_apex" ? 560 : 140), 0.04);
                 this._safeSet(this.synthFilter.frequency, (320 + effThr * 1450 + rpmFrac * 1150) * filterBright, 0.035);
                 this._safeSet(this.synthBus.gain, (0.14 + effThr * 0.16) * (this.engineProfile === "gt_f1_apex" ? 1.12 : 1.0), 0.04);
+            }
+
+            // 1B. Soplido aerodinámico de aire a alta velocidad (> 145 km/h, más presente en F1 cockpit abierto)
+            if (this.aeroWindGain && this.aeroWindFilter) {
+                const windNorm = clamp((kmh - 145.0) / 210.0, 0.0, 1.0);
+                const windMult = (this.engineProfile === "gt_f1_apex") ? 0.115 : 0.055;
+                this._safeSet(this.aeroWindGain.gain, windNorm * windNorm * windMult, 0.08);
+                this._safeSet(this.aeroWindFilter.frequency, 420 + windNorm * 980, 0.08);
             }
 
             // 2. Limitador de boxes discreto (14–18 Hz con filtro sincronizado + micro-petardeo grave)

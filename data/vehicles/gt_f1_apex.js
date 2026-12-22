@@ -1,7 +1,7 @@
-// data/vehicles/gt_f1_apex.js — Ficha Técnica y Física Independiente (GT-F1 Apex '26 — V10 18.500 RPM)
-// - Monoplaza Fórmula 1 moderno 100% original (Halo, piso efecto suelo Venturi, alerones multielemento, slicks 18")
-// - Motor 3.0L V10 atmosférico F1 (985 CV @ 17.800 RPM, corte 19.000 RPM), caja secuencial ultrarrápida de 8 marchas
-// - Alta carga aerodinámica (hasta 4.5G en curva rápida), frenos carbono-carbono 5G y geometría 1:1 de gt_f1_apex_gt7.glb
+// data/vehicles/gt_f1_apex.js — Ficha Técnica y Física Independiente (GT-F1 Apex '26 — V10 18.500 RPM, v2.0 Calibración Real F1)
+// - Motor 3.0L V10 atmosférico F1 (985 CV @ 17.800 RPM, corte 19.000 RPM) con banco de audio V10 4 bandas .ogg
+// - Caja secuencial F1 de 8 marchas cerradas calibrada 1:1 (1ª 112 km/h -> 8ª 356 km/h, 0-100 en ~2.3s, 0-200 en ~4.8s)
+// - Misma física por rueda (SurfacePhysics + Pacejka TireModel + 2-DOF) que el Ferrari F40 + efecto suelo Venturi F1 (4.5G), dirección directa para batalla larga (3.48 m) y frenos carbono-carbono 5G
 (function (GT) {
     "use strict";
 
@@ -15,7 +15,7 @@
         country: "INT",
         category: "Gr.X • Fórmula 1 V10",
         pp: 965.0,
-        description: "Monoplaza Fórmula 1 con efecto suelo Venturi • 3.0L V10 a 18.500 RPM y 8 marchas",
+        description: "Monoplaza Fórmula 1 con efecto suelo Venturi • 3.0L V10 a 18.500 RPM y 8 marchas cerradas",
 
         modelAsset: {
             folder: "./assets/vehicles/",
@@ -29,10 +29,14 @@
             widthM: 2.00,
             heightM: 1.03,
             halfExtents: { x: 0.96, y: 0.22, z: 2.66 },
-            weightDistributionFront: 0.455,
-            comHeightM: 0.27,
+            weightDistributionFront: 0.46,
+            comHeightM: 0.26,
             rollCenterOffsetY: -0.18,
             pitchCenterOffsetY: -0.16
+        },
+
+        fuel: {
+            capacityL: 110
         },
 
         engine: {
@@ -40,12 +44,13 @@
             displacementCc: 2998,
             powerHp: 985,
             powerRpm: 17800,
-            maxTorqueNm: 392,
+            maxTorqueNm: 398,
             torqueRpm: 14500,
             idleRpm: 4200,
             redlineRpm: 18500,
             revLimiterRpm: 19000,
-            engineBrakingNm: 185,
+            engineBrakingNm: 175,
+            f1LaunchMap: true,
             turbo: {
                 enabled: false,
                 maxBoostBar: 0.0,
@@ -55,70 +60,71 @@
                 boostTorqueGain: 0.0
             },
             torqueCurve: [
-                [4000,  210],
-                [6500,  265],
-                [9000,  315],
-                [11500, 355],
-                [14500, 392],
-                [16500, 386],
-                [17800, 372],
-                [18500, 345],
-                [19100, 120]
+                [4000,  235],
+                [6500,  288],
+                [9000,  338],
+                [11500, 372],
+                [14500, 398],
+                [16500, 392],
+                [17800, 378],
+                [18500, 352],
+                [19100, 125]
             ]
         },
 
         drivetrain: {
             type: "RWD",
             frontTorqueSplit: 0.0,
-            finalDrive: 4.95,
+            // Relación final + 8 marchas cerradas F1 exactas (1ª 112 km/h, 2ª 144, 3ª 178, 4ª 212, 5ª 246, 6ª 282, 7ª 318, 8ª 356 km/h @ 18.500 RPM)
+            finalDrive: 7.05,
             efficiency: 0.94,
-            shiftTimeSec: 0.024,
-            downshiftTimeSec: 0.034,
-            shiftCooldownSec: 0.068,
-            brakeDownshiftCooldownSec: 0.056,
-            lsdLockFactor: 0.62,
-            // 8 marchas cerradas calibradas para ~350 km/h a 18.400 RPM con ruedas 0.360m
-            gearRatios: [3.220, 2.520, 2.040, 1.690, 1.425, 1.225, 1.068, 0.942],
-            reverseRatio: -3.10,
-            autoShiftUpRpm: 18150,
-            autoShiftUpMinRpm: 10500,
-            autoShiftDownRpm: 9400,
-            autoShiftDownBrakeRpm: 14200,
-            brakeDownshiftMaxLandRpm: 16900,
-            revMatchBlipRpm: 850
+            shiftTimeSec: 0.022,
+            downshiftTimeSec: 0.032,
+            shiftCooldownSec: 0.064,
+            brakeDownshiftCooldownSec: 0.068,
+            lsdLockFactor: 0.64,
+            gearRatios: [3.180, 2.474, 2.001, 1.679, 1.447, 1.262, 1.120, 1.000],
+            reverseRatio: -3.20,
+            autoShiftUpRpm: 18200,
+            autoShiftUpMinRpm: 11200,
+            autoShiftDownRpm: 10200,
+            autoShiftDownBrakeRpm: 13800,
+            brakeDownshiftMaxLandRpm: 16200,
+            revMatchBlipRpm: 920
         },
 
         suspension: {
             front: {
                 restLengthM: 0.28,
                 maxTravelM: 0.095,
-                stiffnessNPerM: 124000,
-                dampingBump: 6800,
-                dampingRebound: 9400,
-                antiRollStiffness: 36500
+                stiffnessNPerM: 128000,
+                dampingBump: 6900,
+                dampingRebound: 9500,
+                antiRollStiffness: 38000
             },
             rear: {
                 restLengthM: 0.28,
                 maxTravelM: 0.095,
-                stiffnessNPerM: 138000,
-                dampingBump: 7400,
-                dampingRebound: 10200,
-                antiRollStiffness: 34500
+                stiffnessNPerM: 142000,
+                dampingBump: 7500,
+                dampingRebound: 10400,
+                antiRollStiffness: 35500
             }
         },
 
         steering: {
-            minAngleDeg: 4.2,
-            baseAngleDeg: 20.5,
-            speedScaleKmh: 76.0,
-            speedExponent: 1.48,
-            maxAngleDeg: 24.5,
-            highSpeedAngleDeg: 5.4,
-            speedSensitivityStartKmh: 55,
-            speedSensitivityFullKmh: 315,
-            ackermannFactor: 0.16,
-            steerRateRadPerSec: 8.6,
-            selfAlignTorqueFactor: 0.34
+            // Dirección filosa calibrada para batalla F1 de 3.48 m: horquillas cerradas al límite y precisión quirúrgica a 330 km/h
+            minAngleDeg: 4.4,
+            baseAngleDeg: 26.5,
+            speedScaleKmh: 84.0,
+            speedExponent: 1.46,
+            maxAngleDeg: 29.0,
+            highSpeedAngleDeg: 5.2,
+            speedSensitivityStartKmh: 58,
+            speedSensitivityFullKmh: 325,
+            ackermannFactor: 0.18,
+            steerRateRadPerSec: 9.8,
+            selfAlignTorqueFactor: 0.36
         },
 
         wheels: [
@@ -131,39 +137,40 @@
         tires: {
             compound: "F1 Slick Soft C4",
             front: {
-                peakGripMu: 1.88,
-                B: 13.2,
+                peakGripMu: 1.92,
+                B: 13.6,
                 C: 1.48,
                 E: -0.22,
-                loadSensitivity: 0.062,
+                loadSensitivity: 0.058,
                 rollingResistance: 0.014
             },
             rear: {
-                peakGripMu: 1.98,
-                B: 13.8,
+                peakGripMu: 2.02,
+                B: 14.0,
                 C: 1.50,
                 E: -0.20,
-                loadSensitivity: 0.058,
+                loadSensitivity: 0.054,
                 rollingResistance: 0.015
             },
-            optimalTempC: 100,
+            optimalTempC: 98,
             ambientTempC: 32
         },
 
         brakes: {
-            maxBrakeForceN: 33500,
-            frontBias: 0.59,
-            handbrakeForceN: 8200,
-            maxTempC: 1050,
-            coolingRate: 0.34
+            maxBrakeForceN: 36500,
+            frontBias: 0.58,
+            handbrakeForceN: 8400,
+            maxTempC: 1080,
+            coolingRate: 0.36
         },
 
         aero: {
-            dragCoeff: 0.72,
+            groundEffectFloor: true,
+            dragCoeff: 0.74,
             frontalAreaM2: 1.52,
-            downforceFrontCoeff: 1.48,
-            downforceRearCoeff: 2.05,
-            maxSpeedKmhTarget: 352
+            downforceFrontCoeff: 1.65,
+            downforceRearCoeff: 2.25,
+            maxSpeedKmhTarget: 356
         },
 
         cameras: {
@@ -172,11 +179,10 @@
                 offset: { x: 0.0, y: 0.06, z: 0.14 },
                 lookAhead: 18.0,
                 lookDown: -0.14,
-                baseFov: 0.92,
+                baseFov: 0.94,
                 seatAdjust: { upM: 0.04, forwardM: 0.06, pitchExtraRad: -0.015 }
             },
-            // Cámara T-Cam oficial F1 sobre el airbox mirando sobre el Halo, casco y trompa
-            hood:    { offset: { x: 0.0, y: 0.42, z: -0.24 }, lookAhead: 20.0, baseFov: 0.94 },
+            hood:    { offset: { x: 0.0, y: 0.46, z: -0.32 }, lookAhead: 20.0, baseFov: 0.94 },
             bumper:  { offset: { x: 0.0, y: -0.36, z: 2.84 }, lookAhead: 22.0, baseFov: 0.98 }
         }
     };
