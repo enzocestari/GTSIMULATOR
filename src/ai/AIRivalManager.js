@@ -495,7 +495,7 @@
                 if (!m.material || !(m.material instanceof BABYLON.PBRMaterial)) return;
                 const origMat = m.material;
                 const nm = origMat.name || "";
-                const isPaint = (STD && STD.materials && matchMat(nm, STD.materials.paint)) || nm === "Mat_CarPaint" || nm === "Mat_F1_Livery";
+                const isPaint = (STD && STD.materials && matchMat(nm, STD.materials.paint)) || nm === "Mat_CarPaint" || nm === "Mat_F1_Livery" || nm === "Mat_ONOKI_Livery";
                 const isBrake = STD && STD.materials && matchMat(nm, STD.materials.brakeLight);
                 const isRotF  = STD && STD.materials && matchMat(nm, STD.materials.rotorFront);
                 const isRotR  = STD && STD.materials && matchMat(nm, STD.materials.rotorRear);
@@ -728,7 +728,7 @@
             if (!preset) return;
 
             if (this._paintMat) {
-                const isTexturedLivery = !!(this.vehicleSpec && (this.vehicleSpec.id === "aston_vantage_gte" || this.vehicleSpec.id === "gt_f1_apex"));
+                const isTexturedLivery = !!(this.vehicleSpec && (this.vehicleSpec.id === "aston_vantage_gte" || this.vehicleSpec.id === "gt_f1_apex" || this.vehicleSpec.id === "onoki_gt_v12_r01"));
                 if (isTexturedLivery && this._paintMat.albedoTexture) {
                     const [r, g, b] = preset.astonTint;
                     this._paintMat.albedoColor = new BABYLON.Color3(r, g, b);

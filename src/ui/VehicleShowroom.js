@@ -6,7 +6,7 @@
 (function (GT) {
     "use strict";
 
-    const ALLOWED_VEHICLE_IDS = new Set(["ferrari_f40", "aston_vantage_gte", "gt_f1_apex"]);
+    const ALLOWED_VEHICLE_IDS = new Set(["ferrari_f40", "aston_vantage_gte", "gt_f1_apex", "onoki_gt_v12_r01"]);
 
     class VehicleShowroom {
         constructor(options = {}) {
@@ -109,18 +109,19 @@
             }
 
             const filtered = specs.filter((s) => s && ALLOWED_VEHICLE_IDS.has(s.id));
-            const order = { ferrari_f40: 0, aston_vantage_gte: 1, gt_f1_apex: 2 };
+            const order = { ferrari_f40: 0, aston_vantage_gte: 1, gt_f1_apex: 2, onoki_gt_v12_r01: 3 };
             filtered.sort((a, b) => (order[a.id] ?? 9) - (order[b.id] ?? 9));
 
             this._catalog = filtered.map((spec) => {
                 const isAston = spec.id === "aston_vantage_gte";
                 const isF1 = spec.id === "gt_f1_apex";
+                const isOnoki = spec.id === "onoki_gt_v12_r01";
                 return {
                     id: spec.id,
                     spec,
-                    maker: spec.maker || (isF1 ? "GT Apex" : (isAston ? "Aston Martin" : "Ferrari")),
-                    model: spec.model || (isF1 ? "F1-26 V10" : (isAston ? "Vantage GTE" : "F40")),
-                    year: spec.year || (isF1 ? 2026 : (isAston ? 2020 : 1987))
+                    maker: spec.maker || (isOnoki ? "ONOKI" : (isF1 ? "GT Apex" : (isAston ? "Aston Martin" : "Ferrari"))),
+                    model: spec.model || (isOnoki ? "GT V12 R01" : (isF1 ? "F1-26 V10" : (isAston ? "Vantage GTE" : "F40"))),
+                    year: spec.year || ((isOnoki || isF1) ? 2026 : (isAston ? 2020 : 1987))
                 };
             });
 
@@ -1359,7 +1360,7 @@
 
             const defaultPaint = (item.spec.modelAsset && item.spec.modelAsset.defaultPaintId)
                 ? item.spec.modelAsset.defaultPaintId
-                : ((item.id === "aston_vantage_gte" || item.id === "gt_f1_apex") ? "factory_livery" : "rosso_corsa");
+                : ((item.id === "aston_vantage_gte" || item.id === "gt_f1_apex" || item.id === "onoki_gt_v12_r01") ? "factory_livery" : "rosso_corsa");
 
             if (this.state) {
                 this.state.set("selectedVehicleId", item.id, true);

@@ -9,7 +9,7 @@
 (function (GT) {
     "use strict";
 
-    const ALLOWED_VEHICLES = new Set(["ferrari_f40", "aston_vantage_gte", "gt_f1_apex"]);
+    const ALLOWED_VEHICLES = new Set(["ferrari_f40", "aston_vantage_gte", "gt_f1_apex", "onoki_gt_v12_r01"]);
     const WEAR_MULT_CYCLE = [1, 5, 10, 0];
 
     function clamp(v, min, max) {
@@ -1666,6 +1666,24 @@
                             sim.camera.setTarget(_tmpLook);
                             sim.camera.fov = 0.94;
                         }
+                    } else if (activeVehId === "onoki_gt_v12_r01" && mode && mode.id === "cockpit" && vehicle.chassisNode && sim.camera) {
+                        // Vista Cabina GT3 despejada sobre parabrisas/capó ONOKI (cero bloqueo de malla interior opaca)
+                        const q = vehicle.chassisNode.rotationQuaternion || BABYLON.Quaternion.Identity();
+                        q.toRotationMatrix(_tmpMat);
+                        BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Z, _tmpMat, _tmpFwd);
+                        BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Y, _tmpMat, _tmpUp);
+
+                        _tmpEye.copyFrom(vehicle.chassisNode.position)
+                            .addInPlace(_tmpUp.scale(0.45))
+                            .addInPlace(_tmpFwd.scale(0.26));
+                        const pitchRad = -5.2 * Math.PI / 180;
+                        _tmpLook.copyFrom(_tmpEye)
+                            .addInPlace(_tmpFwd.scale(Math.cos(pitchRad) * 18.0))
+                            .addInPlace(_tmpUp.scale(Math.sin(pitchRad) * 18.0));
+
+                        sim.camera.position.copyFrom(_tmpEye);
+                        sim.camera.setTarget(_tmpLook);
+                        sim.camera.fov = 0.94;
                     }
                 }
             });
@@ -1777,7 +1795,7 @@
                     const spec = vehicleRegistry.get(vid) || vehicleRegistry.get("ferrari_f40");
                     const paintId = (spec.modelAsset && spec.modelAsset.defaultPaintId)
                         ? spec.modelAsset.defaultPaintId
-                        : ((vid === "aston_vantage_gte" || vid === "gt_f1_apex") ? "factory_livery" : "rosso_corsa");
+                        : ((vid === "aston_vantage_gte" || vid === "gt_f1_apex" || vid === "onoki_gt_v12_r01") ? "factory_livery" : "rosso_corsa");
 
                     sim.state.set("selectedVehicleId", vid, true);
                     sim.state.set("selectedPaintId", paintId, true);

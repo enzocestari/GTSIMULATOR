@@ -1319,7 +1319,7 @@
                 if (this.engineProfile === "gt_f1_apex") {
                     div = 12.0; pulseMult = 1.5; resHz = 420; maxFiringHz = 1680; rpmRef = 18500; filterBright = 1.55;
                 } else if (this.engineProfile === "onoki_gt_v12_r01") {
-                    div = 10.0; pulseMult = 1.5; resHz = 310;
+                    div = 10.0; pulseMult = 1.5; resHz = 310; maxFiringHz = 960; rpmRef = 9000; filterBright = 1.18;
                 } else if (this.engineProfile === "onoki_street_gt" || this.engineProfile === "onoki_wr4_rally") {
                     div = 30.0; pulseMult = 1.5; resHz = 165;
                 } else if (this.engineProfile === "aston_vantage_gte") {
@@ -1331,9 +1331,9 @@
                 this._safeSet(this.oscHarm.frequency,  firingHz * 2.0, 0.025);
                 this._safeSet(this.oscSub.frequency,   firingHz * 0.5, 0.025);
                 this._safeSet(this.oscPulse.frequency, firingHz * pulseMult, 0.025);
-                this._safeSet(this.exhaustRes.frequency, resHz + rpmFrac * (this.engineProfile === "gt_f1_apex" ? 560 : 140), 0.04);
+                this._safeSet(this.exhaustRes.frequency, resHz + rpmFrac * (this.engineProfile === "gt_f1_apex" ? 560 : (this.engineProfile === "onoki_gt_v12_r01" ? 260 : 140)), 0.04);
                 this._safeSet(this.synthFilter.frequency, (320 + effThr * 1450 + rpmFrac * 1150) * filterBright, 0.035);
-                this._safeSet(this.synthBus.gain, (0.14 + effThr * 0.16) * (this.engineProfile === "gt_f1_apex" ? 1.12 : 1.0), 0.04);
+                this._safeSet(this.synthBus.gain, (0.14 + effThr * 0.16) * (this.engineProfile === "gt_f1_apex" ? 1.12 : (this.engineProfile === "onoki_gt_v12_r01" ? 1.06 : 1.0)), 0.04);
             }
 
             // 1B. Soplido aerodinámico de aire a alta velocidad (> 145 km/h, más presente en F1 cockpit abierto)
@@ -1498,7 +1498,8 @@
                         const prox = 1.0 / (1.0 + Math.pow(dist / 13.5, 1.55));
                         const isF1Ai = !!(ai.vehicleSpec && ai.vehicleSpec.id === "gt_f1_apex");
                         const isAstonAi = !!(ai.vehicleSpec && ai.vehicleSpec.id === "aston_vantage_gte");
-                        const aiRpm = clamp(ai._rpm || (isF1Ai ? 4200 : 1200), 950, isF1Ai ? 19200 : 8600);
+                        const isOnokiV12Ai = !!(ai.vehicleSpec && ai.vehicleSpec.id === "onoki_gt_v12_r01");
+                        const aiRpm = clamp(ai._rpm || (isF1Ai ? 4200 : 1200), 950, isF1Ai ? 19200 : (isOnokiV12Ai ? 9300 : 8600));
                         const aiThr = clamp(ai._throttleCmd || 0, 0, 1);
                         const shiftDip = (ai._shiftTimer || 0) > 0 ? 0.36 : 1.0;
 
@@ -1515,14 +1516,14 @@
                         const closingMs = ((pvx - avx) * dx + (pvz - avz) * dz) * invD;
                         const doppler = clamp(1.0 + closingMs / 340.0, 0.85, 1.18);
 
-                        const div = isF1Ai ? 12.0 : (isAstonAi ? 15.4 : 14.2); // F1 V10 18.5k RPM / F40 V8 / Aston V8
-                        const firingHz = clamp((aiRpm / div) * doppler, 38, isF1Ai ? 1680 : 820);
-                        const aiRpmFrac = clamp(aiRpm / (isF1Ai ? 18500 : 8200), 0, 1.12);
+                        const div = isF1Ai ? 12.0 : (isOnokiV12Ai ? 10.0 : (isAstonAi ? 15.4 : 14.2)); // F1 V10 / ONOKI V12 / Aston V8 / F40 V8
+                        const firingHz = clamp((aiRpm / div) * doppler, 38, isF1Ai ? 1680 : (isOnokiV12Ai ? 960 : 820));
+                        const aiRpmFrac = clamp(aiRpm / (isF1Ai ? 18500 : (isOnokiV12Ai ? 9000 : 8200)), 0, 1.12);
 
                         this._safeSet(this.aiOscMain.frequency, firingHz, 0.025);
-                        this._safeSet(this.aiOscHarm.frequency, firingHz * (isAstonAi ? 1.5 : (isF1Ai ? 1.5 : 2.0)), 0.025);
+                        this._safeSet(this.aiOscHarm.frequency, firingHz * ((isAstonAi || isF1Ai || isOnokiV12Ai) ? 1.5 : 2.0), 0.025);
                         this._safeSet(this.aiOscSub.frequency,  firingHz * 0.5, 0.025);
-                        this._safeSet(this.aiRes.frequency, (isF1Ai ? 420 : (isAstonAi ? 145 : 205)) + aiRpmFrac * (isF1Ai ? 540 : 145), 0.04);
+                        this._safeSet(this.aiRes.frequency, (isF1Ai ? 420 : (isOnokiV12Ai ? 310 : (isAstonAi ? 145 : 205))) + aiRpmFrac * (isF1Ai ? 540 : (isOnokiV12Ai ? 240 : 145)), 0.04);
 
                         // Absorción atmosférica por distancia: cerca suena filoso/presente, lejos más grave/cálido
                         const airBright = (isF1Ai ? 650 : 420) + prox * (1450 + aiThr * 1650) + aiRpmFrac * (isF1Ai ? 1450 : 650) * prox;
