@@ -8,10 +8,10 @@
 
     const ALLOWED_VEHICLE_IDS = new Set(["ferrari_f40", "aston_vantage_gte", "gt_f1_apex", "onoki_gt_v12_r01"]);
     const STATIC_THUMBS = {
-        ferrari_f40:       "./assets/thumbs/ferrari_f40.webp?v=20261229v3",
-        aston_vantage_gte: "./assets/thumbs/aston_vantage_gte.webp?v=20261229v3",
-        gt_f1_apex:        "./assets/thumbs/gt_f1_apex.webp?v=20261229v3",
-        onoki_gt_v12_r01:  "./assets/thumbs/onoki_gt_v12_r01.webp?v=20261229v3"
+        ferrari_f40:       "./assets/thumbs/ferrari_f40.webp?v=20261229v4",
+        aston_vantage_gte: "./assets/thumbs/aston_vantage_gte.webp?v=20261229v4",
+        gt_f1_apex:        "./assets/thumbs/gt_f1_apex.webp?v=20261229v4",
+        onoki_gt_v12_r01:  "./assets/thumbs/onoki_gt_v12_r01.webp?v=20261229v4"
     };
 
     class VehicleShowroom {

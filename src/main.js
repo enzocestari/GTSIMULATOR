@@ -1594,9 +1594,18 @@
                     lastBrakeAlert = trackMgr.updateRacingLine(vehicle.trackDistM, vehicle.speedKmh, a.racingLine !== false);
 
                     const mode = camMgr.getCurrentMode ? camMgr.getCurrentMode() : null;
+                    const syncNodeWorldChain = (node) => {
+                        const chain = [];
+                        let cur = node;
+                        while (cur) { chain.push(cur); cur = cur.parent; }
+                        for (let ci = chain.length - 1; ci >= 0; ci--) {
+                            if (typeof chain[ci].computeWorldMatrix === "function") chain[ci].computeWorldMatrix(true);
+                        }
+                    };
                     if (activeVehId === "aston_vantage_gte" && mode && mode.id === "cockpit" && vehicle.chassisNode && sim.camera) {
                         const sw = (vehMgr && vehMgr.nodes && vehMgr.nodes.steeringWheel) ? vehMgr.nodes.steeringWheel : null;
                         if (sw && (!sw.isDisposed || !sw.isDisposed())) {
+                            syncNodeWorldChain(sw);
                             const q = vehicle.chassisNode.rotationQuaternion || BABYLON.Quaternion.Identity();
                             q.toRotationMatrix(_tmpMat);
                             BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Z, _tmpMat, _tmpFwd);
@@ -1629,6 +1638,8 @@
                         if (mode.id === "cockpit") {
                             const sw = (vehMgr && vehMgr.nodes && vehMgr.nodes.steeringWheel) ? vehMgr.nodes.steeringWheel : null;
                             if (sw && (!sw.isDisposed || !sw.isDisposed())) {
+                                // Sincronizar jerarquía top-down ANTES de leer posición absoluta: 0 mm de retroceso al acelerar a 350 km/h
+                                syncNodeWorldChain(sw);
                                 const q = vehicle.chassisNode.rotationQuaternion || BABYLON.Quaternion.Identity();
                                 q.toRotationMatrix(_tmpMat);
                                 BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Z, _tmpMat, _tmpFwd);

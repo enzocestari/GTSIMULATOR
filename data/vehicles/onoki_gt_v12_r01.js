@@ -31,12 +31,15 @@
             widthM: 2.06,
             heightM: 1.05,
             halfExtents: { x: 1.00, y: 0.24, z: 2.30 },
-            weightDistributionFront: 0.49,
-            comHeightM: 0.44,
-            rollCenterOffsetY: -0.16,
-            pitchCenterOffsetY: -0.14,
-            accelPitchGain: 0.006,
-            brakePitchGain: 0.018
+            weightDistributionFront: 0.47,
+            comHeightM: 0.39,
+            rollCenterOffsetY: -0.17,
+            pitchCenterOffsetY: -0.15,
+            accelPitchGain: 0.005,
+            brakePitchGain: 0.015,
+            minTcsAssist: 48,
+            minAsmAssist: 55,
+            extraYawDamp: 0.28
         },
 
         fuel: {
@@ -86,7 +89,7 @@
             downshiftTimeSec: 0.095,
             shiftCooldownSec: 0.14,
             brakeDownshiftCooldownSec: 0.095,
-            lsdLockFactor: 0.48,
+            lsdLockFactor: 0.56,
             gearRatios: [2.769, 1.722, 1.227, 0.964, 0.767],
             reverseRatio: -2.95,
             autoShiftUpRpm: 10020,
@@ -99,36 +102,36 @@
 
         suspension: {
             front: {
-                restLengthM: 0.36,
-                maxTravelM: 0.16,
-                stiffnessNPerM: 46000,
-                dampingBump: 3350,
-                dampingRebound: 5050,
-                antiRollStiffness: 16200
+                restLengthM: 0.35,
+                maxTravelM: 0.15,
+                stiffnessNPerM: 54000,
+                dampingBump: 3850,
+                dampingRebound: 5750,
+                antiRollStiffness: 20500
             },
             rear: {
-                restLengthM: 0.36,
-                maxTravelM: 0.16,
-                stiffnessNPerM: 66000,
-                dampingBump: 4650,
-                dampingRebound: 7050,
-                antiRollStiffness: 20800
+                restLengthM: 0.35,
+                maxTravelM: 0.15,
+                stiffnessNPerM: 68000,
+                dampingBump: 4850,
+                dampingRebound: 7250,
+                antiRollStiffness: 18500
             }
         },
 
         steering: {
-            // Dirección directa calibrada para batalla de 2.74 m y brazo 1.288/1.451: entrada ágil en chicanas y precisión a alta velocidad
-            minAngleDeg: 6.2,
-            baseAngleDeg: 29.0,
-            speedScaleKmh: 78.0,
-            speedExponent: 1.36,
-            maxAngleDeg: 32.5,
-            highSpeedAngleDeg: 7.4,
-            speedSensitivityStartKmh: 52,
-            speedSensitivityFullKmh: 285,
-            ackermannFactor: 0.22,
-            steerRateRadPerSec: 8.8,
-            selfAlignTorqueFactor: 0.30
+            // Dirección GT3 progresiva, noble y predecible: entra limpia a las curvas sin latigazos traseros
+            minAngleDeg: 5.0,
+            baseAngleDeg: 24.0,
+            speedScaleKmh: 66.0,
+            speedExponent: 1.44,
+            maxAngleDeg: 27.5,
+            highSpeedAngleDeg: 6.0,
+            speedSensitivityStartKmh: 48,
+            speedSensitivityFullKmh: 270,
+            ackermannFactor: 0.19,
+            steerRateRadPerSec: 6.4,
+            selfAlignTorqueFactor: 0.38
         },
 
         wheels: [
@@ -139,41 +142,42 @@
         ],
 
         tires: {
-            compound: "PIRTON Sport",
+            compound: "PIRTON GT3 Medium",
             front: {
-                peakGripMu: 1.28,
-                B: 11.2,
-                C: 1.43,
-                E: -0.27,
-                loadSensitivity: 0.078,
+                peakGripMu: 1.42,
+                B: 10.2,
+                C: 1.38,
+                E: -0.34,
+                loadSensitivity: 0.075,
                 rollingResistance: 0.015
             },
             rear: {
-                peakGripMu: 1.18,
-                B: 10.1,
-                C: 1.40,
-                E: -0.26,
-                loadSensitivity: 0.080,
+                peakGripMu: 1.54,
+                B: 10.6,
+                C: 1.42,
+                E: -0.30,
+                loadSensitivity: 0.070,
                 rollingResistance: 0.016
             },
-            optimalTempC: 85,
+            optimalTempC: 88,
             ambientTempC: 32
         },
 
         brakes: {
-            maxBrakeForceN: 15600,
-            frontBias: 0.65,
-            handbrakeForceN: 6800,
-            maxTempC: 880,
-            coolingRate: 0.22
+            maxBrakeForceN: 18800,
+            frontBias: 0.63,
+            handbrakeForceN: 7000,
+            maxTempC: 900,
+            coolingRate: 0.25
         },
 
         aero: {
-            dragCoeff: 0.34,
-            frontalAreaM2: 1.88,
-            downforceFrontCoeff: 0.30,
-            downforceRearCoeff: 0.38,
-            maxSpeedKmhTarget: 326
+            // Alerón trasero GT3 de alta carga: se siente pegado al asfalto en curvas rápidas y al acelerar
+            dragCoeff: 0.36,
+            frontalAreaM2: 1.94,
+            downforceFrontCoeff: 0.56,
+            downforceRearCoeff: 0.96,
+            maxSpeedKmhTarget: 324
         },
 
         cameras: {

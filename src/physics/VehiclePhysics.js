@@ -1851,18 +1851,20 @@
             this._escBrakes[0] = this._escBrakes[1] = this._escBrakes[2] = this._escBrakes[3] = 0;
             const wasEscActive = this.asmActive;
             this.asmActive = false;
-            const intentionalDrift = powerBrakeActive || (isRwd && effectiveThrottle > 0.72 && Math.abs(rawSteer) > 0.65 && absSpeed < 24.0 && (assists.asm || 0) <= 40);
+            const chAssist = this.spec.chassis || {};
+            const effAsm = Math.max(assists.asm || 0, Number.isFinite(chAssist.minAsmAssist) ? chAssist.minAsmAssist : 0);
+            const intentionalDrift = powerBrakeActive || (isRwd && effectiveThrottle > 0.72 && Math.abs(rawSteer) > 0.65 && absSpeed < 24.0 && effAsm <= 40);
             const betaDeg = Math.abs(Math.atan2(this.vLat, Math.max(3.0, absSpeed))) * (180 / Math.PI);
             const betaThreshold = wasEscActive ? 3.2 : 4.5;
             const yawThreshold  = wasEscActive ? 0.18 : 0.28;
 
-            if (assists.asm > 0 && absSpeed > 8.0 && !intentionalDrift && !this.pitAutopilotActive && betaDeg > betaThreshold && Math.abs(this.vLat) > 0.85) {
+            if (effAsm > 0 && absSpeed > 8.0 && !intentionalDrift && !this.pitAutopilotActive && betaDeg > betaThreshold && Math.abs(this.vLat) > 0.85) {
                 const escSurfEffectiveness = clamp((avgSurfLat - 0.30) / 0.55, 0.18, 1.0);
                 const maxPhysYaw = (1.18 * Math.max(0.65, avgSurfLat) * g) / Math.max(absSpeed, 3.0);
                 const idealYaw = clamp((this.vLong / wheelbase) * Math.tan(this.steerAngleRad), -maxPhysYaw, maxPhysYaw);
                 const excessOversteer = Math.abs(this.yawRate) - Math.abs(idealYaw);
                 if (excessOversteer > yawThreshold && Math.sign(this.yawRate) === Math.sign(this.yawRate - idealYaw)) {
-                    const escF = (assists.asm / 100) * escSurfEffectiveness * Math.min(1.0, (excessOversteer - yawThreshold) * 1.7 + (betaDeg - betaThreshold) * 0.06) * 4200;
+                    const escF = (effAsm / 100) * escSurfEffectiveness * Math.min(1.0, (excessOversteer - yawThreshold) * 1.7 + (betaDeg - betaThreshold) * 0.06) * 4200;
                     if (this.yawRate > 0) this._escBrakes[0] = escF;
                     else this._escBrakes[1] = escF;
                     this.asmActive = true;
@@ -1962,10 +1964,11 @@
                     }
                 }
 
+                const baseTcs = Math.max(assists.tcs || 0, Number.isFinite(chAssist.minTcsAssist) ? chAssist.minTcsAssist : 0);
                 const tcsYield = powerBrakeActive
-                    ? ((assists.tcs || 0) <= 60 ? 0.0 : 0.35)
+                    ? (baseTcs <= 60 ? 0.0 : 0.35)
                     : (intentionalDrift ? 0.25 : 1.0);
-                const tcsLevel = this.pitAutopilotActive ? Math.max(assists.tcs || 0, 55) : (assists.tcs || 0);
+                const tcsLevel = this.pitAutopilotActive ? Math.max(baseTcs, 55) : baseTcs;
                 let targetTcsCut = 0.0;
                 if (tcsLevel > 0 && tcsYield > 0 && effectiveThrottle > 0.05 && Math.abs(wheelDriveF) > 120) {
                     const tcsK = (tcsLevel / 100) * tcsYield;
@@ -2192,11 +2195,12 @@
             this.vLat  += (sumFy / mass - this.yawRate * this.vLong) * fixedDt;
             this.yawRate += (sumMz / yawInertia) * fixedDt;
 
+            const extraYawDamp = Number.isFinite(chAssist.extraYawDamp) ? chAssist.extraYawDamp : 0;
             const yawDamp = powerBrakeActive
                 ? 0.22
-                : (this.offroadWheelCount >= 2
+                : ((this.offroadWheelCount >= 2
                     ? 0.58
-                    : ((this.yawRate * this.steerAngleRad < -0.002) ? 0.92 : 0.34));
+                    : ((this.yawRate * this.steerAngleRad < -0.002) ? 0.92 : 0.34)) + extraYawDamp);
             this.yawRate *= Math.exp(-yawDamp * fixedDt);
 
             if (!powerBrakeActive && effectiveBrake > 0.08 && Math.abs(this.vLong) < 0.25 && effectiveThrottle < 0.02) {
