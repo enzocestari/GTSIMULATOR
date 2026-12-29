@@ -1,7 +1,9 @@
-// data/vehicles/onoki_gt_v12_r01.js — Ficha Técnica y Física Independiente (ONOKI GT V12 R01 — v1.0)
-// - Prototipo oficial ONOKI Games (ONK GT3 Endurance) con motor 6.5L V12 atmosférico de 740 CV @ 8.500 RPM (corte 9.250 RPM)
-// - Chasis monocasco de carbono motor central-trasero (44/56), tracción RWD, caja secuencial de 6 marchas cerradas y neumáticos Pirton Slick
-// - Geometría, ruedas (FL/FR/RL/RR), centro de masa y sockets calibrados 1:1 a onoki_gt_v12_r01_gt7.glb (apoyo exacto en Y = 0)
+// data/vehicles/onoki_gt_v12_r01.js — Ficha Técnica y Física Independiente (ONOKI GT V12 R01 — v1.1 Calibración F40 + RPM V10)
+// - Mismas físicas de cubiertas (PIRTON Sport), frenado (15.600 N), amortiguación/suspensión (46k/66k),
+//   peso (1.140 kg), dirección, aerodinámica y empuje a la rueda que el Ferrari F40
+// - Geometría anti-squat calibrada (`accelPitchGain: 0.006`) para que NO se levante de trompa al acelerar
+// - Motor escalado a régimen V10 (1.550–10.500 RPM, corte 10.800 RPM) manteniendo idéntica fuerza a la rueda del F40
+//   y usando el banco real `.ogg` del F40 afinado a revoluciones V10 en AudioEngine
 (function (GT) {
     "use strict";
 
@@ -14,8 +16,8 @@
         year: 2026,
         country: "ONK",
         category: "Gr.3 • ONK GT Endurance",
-        pp: 778.5,
-        description: "Prototipo oficial ONOKI Games • 6.5L V12 atmosférico a 9.000 RPM, aerodinámica GT3 y neumáticos Pirton Slick",
+        pp: 648.5,
+        description: "Prototipo oficial ONOKI Games • Dinámica calibrada F40, régimen V10 a 10.500 RPM y neumáticos Pirton Sport",
 
         modelAsset: {
             folder: "./assets/vehicles/",
@@ -24,105 +26,108 @@
         },
 
         chassis: {
-            massKg: 1215,
+            massKg: 1140,
             lengthM: 4.70,
             widthM: 2.06,
             heightM: 1.05,
             halfExtents: { x: 1.00, y: 0.24, z: 2.30 },
-            weightDistributionFront: 0.44,
-            comHeightM: 0.36,
+            weightDistributionFront: 0.42,
+            comHeightM: 0.44,
             rollCenterOffsetY: -0.16,
-            pitchCenterOffsetY: -0.14
+            pitchCenterOffsetY: -0.14,
+            accelPitchGain: 0.006,
+            brakePitchGain: 0.018
         },
 
         fuel: {
-            capacityL: 105
+            capacityL: 120
         },
 
         engine: {
-            name: "6.5L V12 Atmosférico ONK-R01",
-            displacementCc: 6498,
-            powerHp: 740,
-            powerRpm: 8500,
-            maxTorqueNm: 675,
-            torqueRpm: 6500,
-            idleRpm: 1350,
-            redlineRpm: 9000,
-            revLimiterRpm: 9250,
-            engineBrakingNm: 155,
+            name: "V10 High-Rev Twin-Turbo ONK-R01",
+            displacementCc: 4998,
+            powerHp: 478,
+            powerRpm: 9450,
+            maxTorqueNm: 427,
+            torqueRpm: 6750,
+            idleRpm: 1550,
+            redlineRpm: 10500,
+            revLimiterRpm: 10800,
+            engineBrakingNm: 83,
             turbo: {
-                enabled: false,
-                maxBoostBar: 0.0,
-                spoolRpmStart: 4000,
-                spoolUpRate: 4.5,
-                spoolDownRate: 7.0,
-                boostTorqueGain: 0.0
+                enabled: true,
+                maxBoostBar: 1.10,
+                spoolRpmStart: 3780,
+                spoolUpRate: 2.85,
+                spoolDownRate: 6.0,
+                boostTorqueGain: 0.38
             },
+            // Curva de par idéntica en fuerza a la rueda a la del F40 (RPM × 1.35, Nm ÷ 1.35 con finalDrive × 1.35)
             torqueCurve: [
-                [1200, 345],
-                [2500, 465],
-                [4000, 565],
-                [5500, 640],
-                [6500, 675],
-                [7500, 660],
-                [8500, 620],
-                [9000, 565],
-                [9350, 180]
+                [1350,  144],
+                [2700,  189],
+                [4050,  250],
+                [5400,  310],
+                [6750,  314],
+                [8100,  295],
+                [9450,  273],
+                [10460, 241],
+                [10800,  85]
             ]
         },
 
         drivetrain: {
             type: "RWD",
             frontTorqueSplit: 0.0,
-            // 6 marchas secuenciales cerradas calibradas 1:1 (1ª 102, 2ª 138, 3ª 176, 4ª 218, 5ª 266, 6ª 325 km/h @ 9.000 RPM)
-            finalDrive: 3.92,
-            efficiency: 0.92,
-            shiftTimeSec: 0.044,
-            downshiftTimeSec: 0.054,
-            shiftCooldownSec: 0.095,
-            brakeDownshiftCooldownSec: 0.076,
-            lsdLockFactor: 0.58,
-            gearRatios: [2.860, 2.120, 1.660, 1.340, 1.100, 0.900],
+            // Mismas relaciones y velocidades por marcha que el F40 (3.45 × 1.35 = 4.66 para régimen V10 a 10.500 RPM)
+            finalDrive: 4.66,
+            efficiency: 0.88,
+            shiftTimeSec: 0.085,
+            downshiftTimeSec: 0.095,
+            shiftCooldownSec: 0.14,
+            brakeDownshiftCooldownSec: 0.095,
+            lsdLockFactor: 0.48,
+            gearRatios: [2.769, 1.722, 1.227, 0.964, 0.767],
             reverseRatio: -2.95,
-            autoShiftUpRpm: 8780,
-            autoShiftUpMinRpm: 4600,
-            autoShiftDownRpm: 4100,
-            autoShiftDownBrakeRpm: 6950,
-            brakeDownshiftMaxLandRpm: 7950,
-            revMatchBlipRpm: 420
+            autoShiftUpRpm: 10020,
+            autoShiftUpMinRpm: 5330,
+            autoShiftDownRpm: 4520,
+            autoShiftDownBrakeRpm: 7900,
+            brakeDownshiftMaxLandRpm: 8980,
+            revMatchBlipRpm: 300
         },
 
         suspension: {
             front: {
-                restLengthM: 0.32,
-                maxTravelM: 0.125,
-                stiffnessNPerM: 76000,
-                dampingBump: 4850,
-                dampingRebound: 7100,
-                antiRollStiffness: 25500
+                restLengthM: 0.36,
+                maxTravelM: 0.16,
+                stiffnessNPerM: 46000,
+                dampingBump: 3350,
+                dampingRebound: 5050,
+                antiRollStiffness: 17000
             },
             rear: {
-                restLengthM: 0.32,
-                maxTravelM: 0.125,
-                stiffnessNPerM: 86000,
-                dampingBump: 5350,
-                dampingRebound: 7850,
-                antiRollStiffness: 26500
+                restLengthM: 0.36,
+                maxTravelM: 0.16,
+                stiffnessNPerM: 66000,
+                dampingBump: 4650,
+                dampingRebound: 7050,
+                antiRollStiffness: 19000
             }
         },
 
         steering: {
             minAngleDeg: 4.5,
-            baseAngleDeg: 22.8,
-            speedScaleKmh: 62.0,
-            speedExponent: 1.45,
-            maxAngleDeg: 27.0,
-            highSpeedAngleDeg: 5.5,
-            speedSensitivityStartKmh: 48,
-            speedSensitivityFullKmh: 280,
+            baseAngleDeg: 22.0,
+            speedScaleKmh: 56.0,
+            speedExponent: 1.42,
+            maxAngleDeg: 26.5,
+            highSpeedAngleDeg: 6.0,
+            speedSensitivityStartKmh: 45,
+            speedSensitivityFullKmh: 260,
             ackermannFactor: 0.18,
-            steerRateRadPerSec: 7.4,
-            selfAlignTorqueFactor: 0.31
+            steerRateRadPerSec: 6.2,
+            selfAlignTorqueFactor: 0.25
         },
 
         wheels: [
@@ -133,40 +138,40 @@
         ],
 
         tires: {
-            compound: "Pirton Racing Slick Medium",
+            compound: "PIRTON Sport",
             front: {
-                peakGripMu: 1.50,
-                B: 11.4,
-                C: 1.45,
-                E: -0.26,
-                loadSensitivity: 0.070,
+                peakGripMu: 1.09,
+                B: 9.2,
+                C: 1.38,
+                E: -0.32,
+                loadSensitivity: 0.085,
                 rollingResistance: 0.015
             },
             rear: {
-                peakGripMu: 1.58,
-                B: 12.0,
-                C: 1.47,
-                E: -0.22,
-                loadSensitivity: 0.066,
+                peakGripMu: 1.15,
+                B: 9.8,
+                C: 1.40,
+                E: -0.26,
+                loadSensitivity: 0.080,
                 rollingResistance: 0.016
             },
-            optimalTempC: 92,
+            optimalTempC: 85,
             ambientTempC: 32
         },
 
         brakes: {
-            maxBrakeForceN: 23500,
-            frontBias: 0.61,
-            handbrakeForceN: 7600,
-            maxTempC: 960,
-            coolingRate: 0.31
+            maxBrakeForceN: 15600,
+            frontBias: 0.65,
+            handbrakeForceN: 6800,
+            maxTempC: 880,
+            coolingRate: 0.22
         },
 
         aero: {
-            dragCoeff: 0.40,
+            dragCoeff: 0.34,
             frontalAreaM2: 1.88,
-            downforceFrontCoeff: 0.56,
-            downforceRearCoeff: 0.88,
+            downforceFrontCoeff: 0.16,
+            downforceRearCoeff: 0.36,
             maxSpeedKmhTarget: 326
         },
 

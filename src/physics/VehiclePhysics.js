@@ -2234,7 +2234,11 @@
             const surfRollOffset  = clamp(kerbRollImp  * 0.0120 + kerbPlaneRoll,  -0.088, 0.088);
             const surfHeaveOffset = clamp(kerbHeaveImp * 0.0105, -0.032, 0.038);
 
-            const targetPitch = clamp(-this.longG * 0.024 + surfPitchOffset, -0.085, 0.090);
+            const chPitch = this.spec.chassis || {};
+            const accelPitchGain = Number.isFinite(chPitch.accelPitchGain) ? chPitch.accelPitchGain : 0.024;
+            const brakePitchGain = Number.isFinite(chPitch.brakePitchGain) ? chPitch.brakePitchGain : 0.024;
+            const longPitchGain = this.longG > 0 ? accelPitchGain : brakePitchGain;
+            const targetPitch = clamp(-this.longG * longPitchGain + surfPitchOffset, -0.085, 0.090);
             const targetRoll  = clamp(this.latG  * 0.028 + surfRollOffset,  -0.115, 0.115);
             const targetHeave = clamp(-(dfFront + dfRear) / 220000 + surfHeaveOffset, -0.055, 0.065);
 
