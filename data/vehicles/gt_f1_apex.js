@@ -9,13 +9,13 @@
 
     GT.VehicleSpecs.gt_f1_apex = {
         id: "gt_f1_apex",
-        maker: "GT Apex",
+        maker: "ONOKI",
         model: "F1-26 V10",
         year: 2026,
-        country: "INT",
-        category: "Gr.X • Fórmula 1 V10",
-        pp: 965.0,
-        description: "Monoplaza Fórmula 1 con efecto suelo Venturi • 3.0L V10 a 18.500 RPM y 8 marchas cerradas",
+        country: "ONK",
+        category: "Gr.X • ONK Fórmula V10",
+        pp: 968.0,
+        description: "Monoplaza oficial ONOKI Games • Motor 3.0L V10 a 18.500 RPM, efecto suelo Venturi y neumáticos Pirton Slick",
 
         modelAsset: {
             folder: "./assets/vehicles/",
@@ -29,10 +29,12 @@
             widthM: 2.00,
             heightM: 1.03,
             halfExtents: { x: 0.96, y: 0.22, z: 2.66 },
-            weightDistributionFront: 0.46,
+            weightDistributionFront: 0.47,
             comHeightM: 0.26,
             rollCenterOffsetY: -0.18,
-            pitchCenterOffsetY: -0.16
+            pitchCenterOffsetY: -0.16,
+            accelPitchGain: 0.004,
+            brakePitchGain: 0.011
         },
 
         fuel: {
@@ -40,7 +42,7 @@
         },
 
         engine: {
-            name: "3.0L V10 F1 Atmosférico",
+            name: "3.0L V10 ONK-F1 Atmosférico",
             displacementCc: 2998,
             powerHp: 985,
             powerRpm: 17800,
@@ -100,7 +102,7 @@
                 stiffnessNPerM: 128000,
                 dampingBump: 6900,
                 dampingRebound: 9500,
-                antiRollStiffness: 38000
+                antiRollStiffness: 36500
             },
             rear: {
                 restLengthM: 0.28,
@@ -108,23 +110,23 @@
                 stiffnessNPerM: 142000,
                 dampingBump: 7500,
                 dampingRebound: 10400,
-                antiRollStiffness: 35500
+                antiRollStiffness: 38000
             }
         },
 
         steering: {
             // Dirección filosa calibrada para batalla F1 de 3.48 m: horquillas cerradas al límite y precisión quirúrgica a 330 km/h
-            minAngleDeg: 4.4,
-            baseAngleDeg: 26.5,
-            speedScaleKmh: 84.0,
-            speedExponent: 1.46,
-            maxAngleDeg: 29.0,
-            highSpeedAngleDeg: 5.2,
-            speedSensitivityStartKmh: 58,
-            speedSensitivityFullKmh: 325,
-            ackermannFactor: 0.18,
-            steerRateRadPerSec: 9.8,
-            selfAlignTorqueFactor: 0.36
+            minAngleDeg: 6.4,
+            baseAngleDeg: 30.0,
+            speedScaleKmh: 112.0,
+            speedExponent: 1.38,
+            maxAngleDeg: 33.0,
+            highSpeedAngleDeg: 7.2,
+            speedSensitivityStartKmh: 68,
+            speedSensitivityFullKmh: 335,
+            ackermannFactor: 0.22,
+            steerRateRadPerSec: 11.2,
+            selfAlignTorqueFactor: 0.38
         },
 
         wheels: [
@@ -135,13 +137,13 @@
         ],
 
         tires: {
-            compound: "F1 Slick Soft C4",
+            compound: "PIRTON Slick C4",
             front: {
-                peakGripMu: 1.92,
-                B: 13.6,
-                C: 1.48,
+                peakGripMu: 2.04,
+                B: 14.4,
+                C: 1.50,
                 E: -0.22,
-                loadSensitivity: 0.058,
+                loadSensitivity: 0.055,
                 rollingResistance: 0.014
             },
             rear: {
@@ -168,8 +170,8 @@
             groundEffectFloor: true,
             dragCoeff: 0.74,
             frontalAreaM2: 1.52,
-            downforceFrontCoeff: 1.65,
-            downforceRearCoeff: 2.25,
+            downforceFrontCoeff: 1.95,
+            downforceRearCoeff: 2.15,
             maxSpeedKmhTarget: 356
         },
 

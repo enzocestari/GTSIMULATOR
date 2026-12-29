@@ -1666,24 +1666,6 @@
                             sim.camera.setTarget(_tmpLook);
                             sim.camera.fov = 0.94;
                         }
-                    } else if (activeVehId === "onoki_gt_v12_r01" && mode && mode.id === "cockpit" && vehicle.chassisNode && sim.camera) {
-                        // Vista Cabina GT3 despejada sobre parabrisas/capó ONOKI (cero bloqueo de malla interior opaca)
-                        const q = vehicle.chassisNode.rotationQuaternion || BABYLON.Quaternion.Identity();
-                        q.toRotationMatrix(_tmpMat);
-                        BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Z, _tmpMat, _tmpFwd);
-                        BABYLON.Vector3.TransformNormalToRef(BABYLON.Axis.Y, _tmpMat, _tmpUp);
-
-                        _tmpEye.copyFrom(vehicle.chassisNode.position)
-                            .addInPlace(_tmpUp.scale(0.45))
-                            .addInPlace(_tmpFwd.scale(0.26));
-                        const pitchRad = -5.2 * Math.PI / 180;
-                        _tmpLook.copyFrom(_tmpEye)
-                            .addInPlace(_tmpFwd.scale(Math.cos(pitchRad) * 18.0))
-                            .addInPlace(_tmpUp.scale(Math.sin(pitchRad) * 18.0));
-
-                        sim.camera.position.copyFrom(_tmpEye);
-                        sim.camera.setTarget(_tmpLook);
-                        sim.camera.fov = 0.94;
                     }
                 }
             });
@@ -1897,11 +1879,12 @@
 
                     const yieldFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
 
-                    if (vid === "ferrari_f40" && cockpit2D && typeof cockpit2D.preload === "function") {
+                    const has2DCockpit = (vid === "ferrari_f40" || vid === "onoki_gt_v12_r01");
+                    if (has2DCockpit && cockpit2D && typeof cockpit2D.preload === "function") {
                         showLoading(87, "Cargando vista de cabina...");
                         await yieldFrame();
-                        await cockpit2D.preload("ferrari_f40");
-                        if (typeof cockpit2D.warmUp === "function") cockpit2D.warmUp("ferrari_f40");
+                        await cockpit2D.preload(vid);
+                        if (typeof cockpit2D.warmUp === "function") cockpit2D.warmUp(vid);
                     }
 
                     showLoading(93, "Compilando shaders y gráficos en GPU...");
@@ -1928,7 +1911,7 @@
                     startRaceLoop();
                     startHudTicker();
                     await waitForSceneGpuReady(sim.scene, 3);
-                    if (vid === "ferrari_f40" && cockpit2D && typeof cockpit2D.warmUpMirrorGpu === "function") {
+                    if (has2DCockpit && cockpit2D && typeof cockpit2D.warmUpMirrorGpu === "function") {
                         await cockpit2D.warmUpMirrorGpu(vehicle);
                     }
                     if (sim.graphics && typeof sim.graphics.refreshEnvironmentIBL === "function") {

@@ -66,6 +66,38 @@
             },
             eye3D: { x: -0.24, y: 0.78, z: 0.55, lookAhead: 24.0, lookDown: -5.10, fov: 0.90 },
             mirrorEye3D: { x: 0.0, y: 1.18, z: -0.48, lookBack: 35.0, lookDown: -1.35, fov: 0.86 }
+        },
+        onoki_gt_v12_r01: {
+            cockpitUrls: [
+                "./assets/cockpit/onoki_v12_cockpit.webp",
+                "./assets/cockpit/onoki_v12_cockpit.png"
+            ],
+            wheelUrls: [
+                "./assets/cockpit/onoki_v12_wheel.webp",
+                "./assets/cockpit/onoki_v12_wheel.png"
+            ],
+            armSingleUrls: [
+                "./assets/cockpit/f40_arm_left.webp",
+                "./assets/cockpit/f40_arm_left.png"
+            ],
+            anchorY: 0.24,
+            wheel: { cx: 0.396, cy: 0.692, diamW: 0.264, maxDeg: 52 },
+            mirror: { x0: 0.5745, y0: 0.1157, x1: 0.7453, y1: 0.1991 },
+            arms: {
+                handWidthToWheelRatio: 0.245,
+                restTiltRad: 0.10,
+                pushFollowFactor: 0.78,
+                pullFollowFactor: 0.34
+            },
+            digitalDash: {
+                x0: 0.339, y0: 0.427, x1: 0.451, y1: 0.526,
+                shiftBar: { x0: 0.365, x1: 0.426, y: 0.415, count: 10 },
+                maxRpm: 10800,
+                redRpm: 9600,
+                shiftRpm: 10050
+            },
+            eye3D: { x: -0.24, y: 0.74, z: 0.58, lookAhead: 24.0, lookDown: -4.90, fov: 0.92 },
+            mirrorEye3D: { x: 0.0, y: 1.06, z: -0.58, lookBack: 35.0, lookDown: -1.25, fov: 0.86 }
         }
     };
 
@@ -1701,6 +1733,126 @@
             ctx.stroke();
         }
 
+        _drawDigitalGT3Dash(ctx, ox, oy, drawW, drawH, prof, t) {
+            const dd = prof.digitalDash;
+            if (!dd) return;
+            const x = ox + dd.x0 * drawW;
+            const y = oy + dd.y0 * drawH;
+            const w = (dd.x1 - dd.x0) * drawW;
+            const h = (dd.y1 - dd.y0) * drawH;
+            if (w < 20 || h < 14) return;
+
+            ctx.save();
+            // Fondo OLED oscuro con leve gradiente automotriz
+            const grad = ctx.createLinearGradient(x, y, x, y + h);
+            grad.addColorStop(0, "#070c16");
+            grad.addColorStop(1, "#0b1424");
+            ctx.fillStyle = grad;
+            ctx.fillRect(x, y, w, h);
+
+            // Borde interior sutil cian ONOKI
+            ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+            ctx.lineWidth = Math.max(1, w * 0.008);
+            ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+
+            // 1. Barra superior de RPM (0 .. 10.800 RPM)
+            const maxRpm = dd.maxRpm || 10800;
+            const redRpm = dd.redRpm || 9600;
+            const rpmFrac = clamp(this._sRpm / maxRpm, 0, 1);
+            const barX = x + w * 0.05;
+            const barY = y + h * 0.09;
+            const barW = w * 0.90;
+            const barH = h * 0.14;
+            const segs = 22;
+            const gap = Math.max(1, barW * 0.012);
+            const segW = (barW - gap * (segs - 1)) / segs;
+            for (let i = 0; i < segs; i++) {
+                const f = (i + 1) / segs;
+                const lit = rpmFrac >= (i / segs) + 0.015;
+                let col = "rgba(30, 41, 59, 0.72)";
+                if (lit) {
+                    if (f > (redRpm / maxRpm)) col = "#ef4444";
+                    else if (f > 0.72) col = "#f59e0b";
+                    else col = "#38bdf8";
+                }
+                ctx.fillStyle = col;
+                ctx.fillRect(barX + i * (segW + gap), barY, segW, barH);
+            }
+
+            // 2. Marcha gigante central (R / N / 1..5)
+            const rawGear = t && typeof t.gear === "number" ? t.gear : 1;
+            const gearStr = rawGear < 0 ? "R" : (rawGear === 0 ? "N" : String(rawGear));
+            const shiftFlash = (this._sRpm >= (dd.shiftRpm || 10050)) && ((Math.floor(performance.now() / 80) % 2) === 0);
+            ctx.fillStyle = shiftFlash ? "#38bdf8" : "#ffffff";
+            ctx.font = `900 ${Math.round(h * 0.44)}px ui-monospace, SFMono-Regular, monospace`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(gearStr, x + w * 0.50, y + h * 0.54);
+
+            // 3. Bloque izquierdo: Velocidad KM/H + Boost BAR
+            ctx.textAlign = "left";
+            ctx.fillStyle = "#38bdf8";
+            ctx.font = `800 ${Math.round(h * 0.21)}px ui-monospace, SFMono-Regular, monospace`;
+            ctx.fillText(String(Math.round(this._sKmh)).padStart(3, "0"), x + w * 0.06, y + h * 0.46);
+            ctx.fillStyle = "#94a3b8";
+            ctx.font = `700 ${Math.max(7, Math.round(h * 0.095))}px sans-serif`;
+            ctx.fillText("KM/H", x + w * 0.06, y + h * 0.62);
+
+            ctx.fillStyle = "#e2e8f0";
+            ctx.font = `700 ${Math.max(7, Math.round(h * 0.11))}px ui-monospace, SFMono-Regular, monospace`;
+            ctx.fillText(`${this._sBoost.toFixed(2)}B`, x + w * 0.06, y + h * 0.84);
+
+            // 4. Bloque derecho: RPM numérico + Temp + Etiqueta ONK
+            ctx.textAlign = "right";
+            ctx.fillStyle = "#f8fafc";
+            ctx.font = `800 ${Math.round(h * 0.16)}px ui-monospace, SFMono-Regular, monospace`;
+            ctx.fillText(String(Math.round(this._sRpm)), x + w * 0.94, y + h * 0.44);
+            ctx.fillStyle = "#94a3b8";
+            ctx.font = `700 ${Math.max(7, Math.round(h * 0.09))}px sans-serif`;
+            ctx.fillText("RPM V10", x + w * 0.94, y + h * 0.58);
+
+            ctx.fillStyle = "#38bdf8";
+            ctx.font = `800 ${Math.max(7, Math.round(h * 0.105))}px ui-monospace, SFMono-Regular, monospace`;
+            ctx.fillText(`${Math.round(this._sTemp)}°C`, x + w * 0.94, y + h * 0.84);
+
+            // 5. Pilotos ABS / TCS inferiores al centro
+            const badgeY = y + h * 0.84;
+            const pillH = h * 0.15;
+            const pillW = w * 0.18;
+            const drawPill = (px, txt, active, col) => {
+                ctx.fillStyle = active ? col : "rgba(30, 41, 59, 0.55)";
+                ctx.fillRect(px - pillW * 0.5, badgeY - pillH * 0.5, pillW, pillH);
+                ctx.fillStyle = active ? "#020617" : "#475569";
+                ctx.textAlign = "center";
+                ctx.font = `900 ${Math.max(6, Math.round(h * 0.09))}px sans-serif`;
+                ctx.fillText(txt, px, badgeY + 0.5);
+            };
+            drawPill(x + w * 0.39, "ABS", !!(t && t.absActive), "#facc15");
+            drawPill(x + w * 0.61, "TCS", !!(t && (t.tcsActive || t.asmActive)), "#f97316");
+
+            // 6. Tira de 10 LEDs Shift Light sobre el bisel de carbono
+            if (dd.shiftBar) {
+                const sb = dd.shiftBar;
+                const cnt = sb.count || 10;
+                const sx0 = ox + sb.x0 * drawW;
+                const sx1 = ox + sb.x1 * drawW;
+                const sy  = oy + sb.y  * drawH;
+                const rad = Math.max(2.0, drawW * 0.0022);
+                const onset = 0.55;
+                for (let i = 0; i < cnt; i++) {
+                    const lx = sx0 + (cnt > 1 ? (i / (cnt - 1)) * (sx1 - sx0) : 0);
+                    const thresh = onset + (i / cnt) * (0.96 - onset);
+                    const lit = shiftFlash ? true : (rpmFrac >= thresh);
+                    let col = "#22c55e";
+                    if (shiftFlash) col = "#38bdf8";
+                    else if (i >= 7) col = "#ef4444";
+                    else if (i >= 4) col = "#f59e0b";
+                    this._drawLed(ctx, lx, sy, rad, col, lit);
+                }
+            }
+            ctx.restore();
+        }
+
         update(dt) {
             const vehicle = this.getVehicle ? this.getVehicle() : null;
             const mode = this.cameraManager && this.cameraManager.getCurrentMode ? this.cameraManager.getCurrentMode() : null;
@@ -1748,7 +1900,8 @@
             if (this._bootSweep > 0) this._bootSweep = Math.max(0, this._bootSweep - dt);
             const sweepFrac = this._bootSweep > 0 ? Math.sin((this._bootSweep / 0.75) * Math.PI) : 0;
 
-            const targetRpm   = Math.max(t.rpm || 1150, sweepFrac * 8200);
+            const sweepMaxRpm = (prof.digitalDash && prof.digitalDash.maxRpm) ? prof.digitalDash.maxRpm : 8200;
+            const targetRpm   = Math.max(t.rpm || 1150, sweepFrac * sweepMaxRpm);
             const targetKmh   = Math.max(Math.abs(t.speedKmh || 0), sweepFrac * 240);
             const targetBoost = Math.max(t.boostBar || 0, sweepFrac * 1.15);
 
@@ -1756,8 +1909,8 @@
             if (t.wheels && t.wheels.length) {
                 avgTireT = (t.wheels[0].tempC + t.wheels[1].tempC + t.wheels[2].tempC + t.wheels[3].tempC) * 0.25;
             }
-            const targetTemp = clamp(68 + (avgTireT - 50) * 0.45 + (targetRpm / 8000) * 14, 65, 118);
-            const targetOil  = clamp(1.8 + (targetRpm / 7500) * 4.6, 1.5, 7.2);
+            const targetTemp = clamp(68 + (avgTireT - 50) * 0.45 + (targetRpm / sweepMaxRpm) * 14, 65, 118);
+            const targetOil  = clamp(1.8 + (targetRpm / sweepMaxRpm) * 4.6, 1.5, 7.2);
 
             this._sRpm   += (targetRpm - this._sRpm) * kFast;
             this._sKmh   += (targetKmh - this._sKmh) * kFast;
@@ -1803,7 +1956,7 @@
                 this._drawRearMirror(ctx, ox, oy, drawW, drawH, mInfo);
             }
 
-            // 2. Capa de Cabina Original F40
+            // 2. Capa de Cabina Fotográfica
             ctx.drawImage(asset.cockpit, ox, oy, drawW, drawH);
 
             // 2b. Si el PNG tenía el cristal opaco (sin agujero alfa), dibujar encima dentro del bisel
@@ -1811,55 +1964,59 @@
                 this._drawRearMirror(ctx, ox, oy, drawW, drawH, mInfo);
             }
 
-            // 3. Relojes Veglia Borletti vivos (fondos pre-horneados + agujas en tiempo real)
-            const g = prof.gauges;
-            const odoStr = String(Math.floor(this._odoKm * 10)).padStart(6, "0");
+            // 3. Instrumentación: Pantalla Digital GT3 (ONOKI) o Relojes Veglia Borletti (F40)
+            if (prof.digitalDash) {
+                this._drawDigitalGT3Dash(ctx, ox, oy, drawW, drawH, prof, t);
+            } else if (prof.gauges) {
+                const g = prof.gauges;
+                const odoStr = String(Math.floor(this._odoKm * 10)).padStart(6, "0");
 
-            this._drawVegliaDial(ctx, ox + g.rpm.cx * drawW, oy + g.rpm.cy * drawH, g.rpm.rW * drawW, {
-                cacheKey: "rpm", minVal: 0, maxVal: g.rpm.maxVal, value: this._sRpm,
-                startDeg: 132, endDeg: 408,
-                majorStep: 1000, minorPerMajor: 2,
-                labelScale: 1000, unitText: "RPM x1000", brandText: "VEGLIA",
-                redFrom: g.rpm.redStart, isSmall: false
-            });
+                this._drawVegliaDial(ctx, ox + g.rpm.cx * drawW, oy + g.rpm.cy * drawH, g.rpm.rW * drawW, {
+                    cacheKey: "rpm", minVal: 0, maxVal: g.rpm.maxVal, value: this._sRpm,
+                    startDeg: 132, endDeg: 408,
+                    majorStep: 1000, minorPerMajor: 2,
+                    labelScale: 1000, unitText: "RPM x1000", brandText: "VEGLIA",
+                    redFrom: g.rpm.redStart, isSmall: false
+                });
 
-            this._drawVegliaDial(ctx, ox + g.speed.cx * drawW, oy + g.speed.cy * drawH, g.speed.rW * drawW, {
-                cacheKey: "spd", minVal: 0, maxVal: g.speed.maxVal, value: this._sKmh,
-                startDeg: 132, endDeg: 408,
-                majorStep: 40, minorPerMajor: 2,
-                labelScale: 1, unitText: "km/h", brandText: "VEGLIA",
-                odoText: odoStr, isSmall: false
-            });
+                this._drawVegliaDial(ctx, ox + g.speed.cx * drawW, oy + g.speed.cy * drawH, g.speed.rW * drawW, {
+                    cacheKey: "spd", minVal: 0, maxVal: g.speed.maxVal, value: this._sKmh,
+                    startDeg: 132, endDeg: 408,
+                    majorStep: 40, minorPerMajor: 2,
+                    labelScale: 1, unitText: "km/h", brandText: "VEGLIA",
+                    odoText: odoStr, isSmall: false
+                });
 
-            this._drawVegliaDial(ctx, ox + g.boost.cx * drawW, oy + g.boost.cy * drawH, g.boost.rW * drawW, {
-                cacheKey: "bst", minVal: 0, maxVal: g.boost.maxVal, value: this._sBoost,
-                startDeg: 140, endDeg: 400,
-                majorStep: 0.5, minorPerMajor: 2,
-                unitText: "BAR", redFrom: 1.15, isSmall: true
-            });
+                this._drawVegliaDial(ctx, ox + g.boost.cx * drawW, oy + g.boost.cy * drawH, g.boost.rW * drawW, {
+                    cacheKey: "bst", minVal: 0, maxVal: g.boost.maxVal, value: this._sBoost,
+                    startDeg: 140, endDeg: 400,
+                    majorStep: 0.5, minorPerMajor: 2,
+                    unitText: "BAR", redFrom: 1.15, isSmall: true
+                });
 
-            this._drawVegliaDial(ctx, ox + g.temp.cx * drawW, oy + g.temp.cy * drawH, g.temp.rW * drawW, {
-                cacheKey: "tmp", minVal: g.temp.minVal, maxVal: g.temp.maxVal, value: this._sTemp,
-                startDeg: 145, endDeg: 395,
-                majorStep: 30, minorPerMajor: 2,
-                unitText: "°C", redFrom: 112, isSmall: true
-            });
+                this._drawVegliaDial(ctx, ox + g.temp.cx * drawW, oy + g.temp.cy * drawH, g.temp.rW * drawW, {
+                    cacheKey: "tmp", minVal: g.temp.minVal, maxVal: g.temp.maxVal, value: this._sTemp,
+                    startDeg: 145, endDeg: 395,
+                    majorStep: 30, minorPerMajor: 2,
+                    unitText: "°C", redFrom: 112, isSmall: true
+                });
 
-            this._drawVegliaDial(ctx, ox + g.oil.cx * drawW, oy + g.oil.cy * drawH, g.oil.rW * drawW, {
-                cacheKey: "oil", minVal: g.oil.minVal, maxVal: g.oil.maxVal, value: this._sOil,
-                startDeg: 145, endDeg: 395,
-                majorStep: 2, minorPerMajor: 2,
-                unitText: "OIL", isSmall: true
-            });
+                this._drawVegliaDial(ctx, ox + g.oil.cx * drawW, oy + g.oil.cy * drawH, g.oil.rW * drawW, {
+                    cacheKey: "oil", minVal: g.oil.minVal, maxVal: g.oil.maxVal, value: this._sOil,
+                    startDeg: 145, endDeg: 395,
+                    majorStep: 2, minorPerMajor: 2,
+                    unitText: "OIL", isSmall: true
+                });
 
-            const leds = prof.leds;
-            const highBeamsOn = !!(this.vehicleManager && this.vehicleManager.partState && this.vehicleManager.partState.highBeams);
-            const shiftFlash = (this._sRpm >= 7250) && ((Math.floor(performance.now() / 85) % 2) === 0);
+                const leds = prof.leds;
+                const highBeamsOn = !!(this.vehicleManager && this.vehicleManager.partState && this.vehicleManager.partState.highBeams);
+                const shiftFlash = (this._sRpm >= 7250) && ((Math.floor(performance.now() / 85) % 2) === 0);
 
-            this._drawLed(ctx, ox + leds.highBeam.x * drawW, oy + leds.highBeam.y * drawH, leds.highBeam.rW * drawW, leds.highBeam.color, highBeamsOn);
-            this._drawLed(ctx, ox + leds.shift.x * drawW,    oy + leds.shift.y * drawH,    leds.shift.rW * drawW,    leds.shift.color,    shiftFlash);
-            this._drawLed(ctx, ox + leds.abs.x * drawW,      oy + leds.abs.y * drawH,      leds.abs.rW * drawW,      leds.abs.color,      !!t.absActive);
-            this._drawLed(ctx, ox + leds.tcs.x * drawW,      oy + leds.tcs.y * drawH,      leds.tcs.rW * drawW,      leds.tcs.color,      !!(t.tcsActive || t.asmActive));
+                this._drawLed(ctx, ox + leds.highBeam.x * drawW, oy + leds.highBeam.y * drawH, leds.highBeam.rW * drawW, leds.highBeam.color, highBeamsOn);
+                this._drawLed(ctx, ox + leds.shift.x * drawW,    oy + leds.shift.y * drawH,    leds.shift.rW * drawW,    leds.shift.color,    shiftFlash);
+                this._drawLed(ctx, ox + leds.abs.x * drawW,      oy + leds.abs.y * drawH,      leds.abs.rW * drawW,      leds.abs.color,      !!t.absActive);
+                this._drawLed(ctx, ox + leds.tcs.x * drawW,      oy + leds.tcs.y * drawH,      leds.tcs.rW * drawW,      leds.tcs.color,      !!(t.tcsActive || t.asmActive));
+            }
 
             // 4. Volante Momo F40 (con sombra radial pre-horneada sin shadowBlur) + Brazos FIA fotográficos
             const wc = prof.wheel;

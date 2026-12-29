@@ -31,7 +31,7 @@
             widthM: 2.06,
             heightM: 1.05,
             halfExtents: { x: 1.00, y: 0.24, z: 2.30 },
-            weightDistributionFront: 0.42,
+            weightDistributionFront: 0.49,
             comHeightM: 0.44,
             rollCenterOffsetY: -0.16,
             pitchCenterOffsetY: -0.14,
@@ -104,7 +104,7 @@
                 stiffnessNPerM: 46000,
                 dampingBump: 3350,
                 dampingRebound: 5050,
-                antiRollStiffness: 17000
+                antiRollStiffness: 16200
             },
             rear: {
                 restLengthM: 0.36,
@@ -112,22 +112,23 @@
                 stiffnessNPerM: 66000,
                 dampingBump: 4650,
                 dampingRebound: 7050,
-                antiRollStiffness: 19000
+                antiRollStiffness: 20800
             }
         },
 
         steering: {
-            minAngleDeg: 4.5,
-            baseAngleDeg: 22.0,
-            speedScaleKmh: 56.0,
-            speedExponent: 1.42,
-            maxAngleDeg: 26.5,
-            highSpeedAngleDeg: 6.0,
-            speedSensitivityStartKmh: 45,
-            speedSensitivityFullKmh: 260,
-            ackermannFactor: 0.18,
-            steerRateRadPerSec: 6.2,
-            selfAlignTorqueFactor: 0.25
+            // Dirección directa calibrada para batalla de 2.74 m y brazo 1.288/1.451: entrada ágil en chicanas y precisión a alta velocidad
+            minAngleDeg: 6.2,
+            baseAngleDeg: 29.0,
+            speedScaleKmh: 78.0,
+            speedExponent: 1.36,
+            maxAngleDeg: 32.5,
+            highSpeedAngleDeg: 7.4,
+            speedSensitivityStartKmh: 52,
+            speedSensitivityFullKmh: 285,
+            ackermannFactor: 0.22,
+            steerRateRadPerSec: 8.8,
+            selfAlignTorqueFactor: 0.30
         },
 
         wheels: [
@@ -140,16 +141,16 @@
         tires: {
             compound: "PIRTON Sport",
             front: {
-                peakGripMu: 1.09,
-                B: 9.2,
-                C: 1.38,
-                E: -0.32,
-                loadSensitivity: 0.085,
+                peakGripMu: 1.28,
+                B: 11.2,
+                C: 1.43,
+                E: -0.27,
+                loadSensitivity: 0.078,
                 rollingResistance: 0.015
             },
             rear: {
-                peakGripMu: 1.15,
-                B: 9.8,
+                peakGripMu: 1.18,
+                B: 10.1,
                 C: 1.40,
                 E: -0.26,
                 loadSensitivity: 0.080,
@@ -170,8 +171,8 @@
         aero: {
             dragCoeff: 0.34,
             frontalAreaM2: 1.88,
-            downforceFrontCoeff: 0.16,
-            downforceRearCoeff: 0.36,
+            downforceFrontCoeff: 0.30,
+            downforceRearCoeff: 0.38,
             maxSpeedKmhTarget: 326
         },
 

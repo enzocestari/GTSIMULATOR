@@ -7,6 +7,12 @@
     "use strict";
 
     const ALLOWED_VEHICLE_IDS = new Set(["ferrari_f40", "aston_vantage_gte", "gt_f1_apex", "onoki_gt_v12_r01"]);
+    const STATIC_THUMBS = {
+        ferrari_f40:       "./assets/thumbs/ferrari_f40.webp?v=20261229v3",
+        aston_vantage_gte: "./assets/thumbs/aston_vantage_gte.webp?v=20261229v3",
+        gt_f1_apex:        "./assets/thumbs/gt_f1_apex.webp?v=20261229v3",
+        onoki_gt_v12_r01:  "./assets/thumbs/onoki_gt_v12_r01.webp?v=20261229v3"
+    };
 
     class VehicleShowroom {
         constructor(options = {}) {
@@ -26,6 +32,7 @@
             this._catalog = [];
             this._activeId = "ferrari_f40";
             this._thumbCache = new Map();
+            this._failedStaticThumbs = new Set();
             this._thumbNeedsFlipY = null;
 
             this._rootEl = null;
@@ -119,7 +126,7 @@
                 return {
                     id: spec.id,
                     spec,
-                    maker: spec.maker || (isOnoki ? "ONOKI" : (isF1 ? "GT Apex" : (isAston ? "Aston Martin" : "Ferrari"))),
+                    maker: spec.maker || (isOnoki || isF1 ? "ONOKI" : (isAston ? "Aston Martin" : "Ferrari")),
                     model: spec.model || (isOnoki ? "GT V12 R01" : (isF1 ? "F1-26 V10" : (isAston ? "Vantage GTE" : "F40"))),
                     year: spec.year || ((isOnoki || isF1) ? 2026 : (isAston ? 2020 : 1987))
                 };
@@ -877,6 +884,7 @@
         }
 
         async open(opts = {}) {
+            GT._activeShowroom = this;
             this._buildCatalog();
             this._ensureDom();
             this._ensureStudioScene();
@@ -918,11 +926,15 @@
 
             if (this.onShowLoading) this.onShowLoading(95, "Renderizando vehículo...");
             await this._waitForGpuFrames(this._studioScene, 2);
-            await this._calibrateThumbOrientation();
+            if (!STATIC_THUMBS[this._activeId]) {
+                await this._calibrateThumbOrientation();
+            }
             this._busy = false;
             if (this.onHideLoading) this.onHideLoading();
 
-            this._captureThumbnailSafe(this._activeId);
+            if (!STATIC_THUMBS[this._activeId]) {
+                this._captureThumbnailSafe(this._activeId);
+            }
         }
 
         close() {
@@ -1328,15 +1340,26 @@
                 card.className = "gt-g-card" + (item.id === this._activeId ? " active" : "");
                 card.dataset.id = item.id;
 
-                const cached = this._thumbCache.get(item.id);
+                const hasStatic = !!(STATIC_THUMBS[item.id] && !this._failedStaticThumbs.has(item.id));
+                const cached = this._thumbCache.get(item.id) || (hasStatic ? STATIC_THUMBS[item.id] : null);
                 const thumbHtml = cached
-                    ? `<img src="${cached}" alt="${item.model}">`
+                    ? `<img src="${cached}" alt="${item.maker} ${item.model}" loading="eager" decoding="async">`
                     : `<span style="font-size:10px;color:#38bdf8;font-weight:800;letter-spacing:1px;text-transform:uppercase;">${item.model}</span>`;
 
                 card.innerHTML = `
                     <div class="gt-g-thumb">${thumbHtml}</div>
                     <div class="gt-g-name">${item.maker} ${item.model}</div>
                 `;
+
+                const imgEl = card.querySelector(".gt-g-thumb img");
+                if (imgEl && !this._thumbCache.has(item.id)) {
+                    imgEl.addEventListener("error", () => {
+                        this._failedStaticThumbs.add(item.id);
+                        const slot = card.querySelector(".gt-g-thumb");
+                        if (slot) slot.innerHTML = `<span style="font-size:10px;color:#38bdf8;font-weight:800;letter-spacing:1px;text-transform:uppercase;">${item.model}</span>`;
+                        if (item.id === this._activeId) this._captureThumbnailSafe(item.id);
+                    }, { once: true });
+                }
 
                 card.addEventListener("click", async () => {
                     if (this._busy || item.id === this._activeId) return;
@@ -1346,7 +1369,9 @@
                     this._updateHeader();
                     await this._loadStudioVehicle(item.id, true);
                     if (this.onHideLoading) this.onHideLoading();
-                    this._captureThumbnailSafe(item.id);
+                    if (!this._thumbCache.has(item.id) && (!STATIC_THUMBS[item.id] || this._failedStaticThumbs.has(item.id))) {
+                        this._captureThumbnailSafe(item.id);
+                    }
                 });
 
                 wrap.appendChild(card);

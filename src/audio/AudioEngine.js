@@ -238,7 +238,7 @@
                 this._safeSet(this.sampleMaster.gain, useF40Samples ? 0.68 : 0.0, 0.08);
             }
             if (this.f1SampleMaster) {
-                this._safeSet(this.f1SampleMaster.gain, useF1Samples ? 0.82 : 0.0, 0.08);
+                this._safeSet(this.f1SampleMaster.gain, useF1Samples ? 0.88 : 0.0, 0.08);
             }
             if (this.synthBus) {
                 this._safeSet(this.synthBus.gain, (useF40Samples || useF1Samples) ? 0.0 : 0.22, 0.08);
@@ -827,10 +827,10 @@
 
         async _tryLoadF1Samples() {
             const bands = [
-                { url: "./assets/sounds/f1_v10_idle.ogg", refRpm: 4500,  lo: 2800,  peak: 4600,  hi: 9600  },
-                { url: "./assets/sounds/f1_v10_low.ogg",  refRpm: 8800,  lo: 5800,  peak: 8900,  hi: 14200 },
-                { url: "./assets/sounds/f1_v10_mid.ogg",  refRpm: 13400, lo: 10200, peak: 13500, hi: 17800 },
-                { url: "./assets/sounds/f1_v10_high.ogg", refRpm: 17600, lo: 14400, peak: 17800, hi: 22500 }
+                { url: "./assets/sounds/f1_v10_idle.ogg", refRpm: 4500,  lo: 2600,  peak: 4600,  hi: 9800  },
+                { url: "./assets/sounds/f1_v10_low.ogg",  refRpm: 8800,  lo: 5400,  peak: 8900,  hi: 14600 },
+                { url: "./assets/sounds/f1_v10_mid.ogg",  refRpm: 13400, lo: 9800,  peak: 13500, hi: 18600 },
+                { url: "./assets/sounds/f1_v10_high.ogg", refRpm: 17600, lo: 13200, peak: 17800, hi: 23000 }
             ];
 
             try {
@@ -847,20 +847,26 @@
 
                 this.f1SampleFilter = this.ac.createBiquadFilter();
                 this.f1SampleFilter.type = "lowpass";
-                this.f1SampleFilter.frequency.value = 3400;
+                this.f1SampleFilter.frequency.value = 3800;
                 this.f1SampleFilter.Q.value = 0.85;
 
                 this.f1ExhaustPeak = this.ac.createBiquadFilter();
                 this.f1ExhaustPeak.type = "peaking";
-                this.f1ExhaustPeak.frequency.value = 1850;
-                this.f1ExhaustPeak.Q.value = 1.65;
-                this.f1ExhaustPeak.gain.value = 4.2;
+                this.f1ExhaustPeak.frequency.value = 1950;
+                this.f1ExhaustPeak.Q.value = 1.55;
+                this.f1ExhaustPeak.gain.value = 4.6;
+
+                this.f1AirShelf = this.ac.createBiquadFilter();
+                this.f1AirShelf.type = "highshelf";
+                this.f1AirShelf.frequency.value = 3200;
+                this.f1AirShelf.gain.value = 3.2;
 
                 this.f1SampleMaster = this.ac.createGain();
-                this.f1SampleMaster.gain.value = (this.engineProfile === "gt_f1_apex") ? 0.82 : 0.0;
+                this.f1SampleMaster.gain.value = (this.engineProfile === "gt_f1_apex") ? 0.88 : 0.0;
 
                 this.f1SampleFilter.connect(this.f1ExhaustPeak);
-                this.f1ExhaustPeak.connect(this.f1SampleMaster);
+                this.f1ExhaustPeak.connect(this.f1AirShelf);
+                this.f1AirShelf.connect(this.f1SampleMaster);
                 this.f1SampleMaster.connect(this.engineBus);
 
                 this.f1SampleNodes = decoded.map((b) => {
@@ -1299,20 +1305,23 @@
                 }
                 for (let i = 0; i < this.f1SampleNodes.length; i++) {
                     const b = this.f1SampleNodes[i];
-                    const rate = clamp(rpm / b.refRpm, 0.55, 1.55);
-                    this._safeSet(b.src.playbackRate, rate, 0.022);
+                    const rate = clamp(rpm / b.refRpm, 0.55, 1.68);
+                    this._safeSet(b.src.playbackRate, rate, 0.020);
 
                     let w = 0;
                     if (rpm >= b.lo && rpm <= b.peak) w = (rpm - b.lo) / Math.max(1, b.peak - b.lo);
                     else if (rpm > b.peak && rpm <= b.hi) w = 1 - (rpm - b.peak) / Math.max(1, b.hi - b.peak);
                     w = Math.sqrt(clamp(w, 0, 1));
                     // Dinámica carga/descarga: al soltar gas baja el volumen y cierra filtro (retención ronca)
-                    this._safeSet(b.gain.gain, w * (0.36 + effThr * 0.56) * limGate, 0.028);
+                    this._safeSet(b.gain.gain, w * (0.38 + effThr * 0.58) * limGate, 0.026);
                 }
-                this._safeSet(this.f1SampleFilter.frequency, 1450 + effThr * 5200 + rpmFrac * 3400, 0.035);
+                this._safeSet(this.f1SampleFilter.frequency, 1650 + effThr * 5600 + rpmFrac * 4400, 0.032);
                 if (this.f1ExhaustPeak) {
-                    this._safeSet(this.f1ExhaustPeak.frequency, 920 + rpmFrac * 2450, 0.04);
-                    this._safeSet(this.f1ExhaustPeak.gain, 2.8 + effThr * 3.4, 0.04);
+                    this._safeSet(this.f1ExhaustPeak.frequency, 960 + rpmFrac * 2650, 0.038);
+                    this._safeSet(this.f1ExhaustPeak.gain, 3.0 + effThr * 3.8, 0.038);
+                }
+                if (this.f1AirShelf) {
+                    this._safeSet(this.f1AirShelf.gain, 1.2 + effThr * 2.4 + rpmFrac * 2.2, 0.045);
                 }
             } else if (this.oscMain) {
                 let div = 15.0;
